@@ -131,9 +131,15 @@ describe('group grading', () => {
       { id: 'c', full_name: 'Cy', role: 'student' as const, section: 'X', group_id: null, created_at: '' },
     ];
     const csv = gradesCsv(people, [lesson], subs, [{ id: 'g1', name: 'Team One', section: 'X', created_at: '' }]).split('\r\n');
-    expect(csv[1]).toBe('Ann,X,Team One,95,1/1,95');
-    expect(csv[2]).toBe('Ben,X,Team One,95,1/1,95');
-    expect(csv[3]).toBe('Cy,X,(no group),,0/1,0');
+    expect(csv[1]).toBe('Ann,X,Team One,95,1/1,95,');
+    expect(csv[2]).toBe('Ben,X,Team One,95,1/1,95,');
+    expect(csv[3]).toBe('Cy,X,(no group),,0/1,0,');
     expect(commonBugs(subs)).toEqual([]);
+    // Ben did not contribute: individual override on the best (s2) submission applies to Ben only
+    const adj = gradesCsv(people, [lesson], subs, [{ id: 'g1', name: 'Team One', section: 'X', created_at: '' }], [
+      { submission_id: 's2', student_id: 'b', score: 60, note: 'absent', updated_at: '' },
+    ]).split('\r\n');
+    expect(adj[1]).toBe('Ann,X,Team One,95,1/1,95,');
+    expect(adj[2]).toBe('Ben,X,Team One,60,1/1,60,1 individually adjusted');
   });
 });

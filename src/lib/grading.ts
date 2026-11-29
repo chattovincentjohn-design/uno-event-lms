@@ -1,7 +1,15 @@
-import type { Group, Lesson, Profile, Submission } from '../types/db';
+import type { Group, Lesson, MemberScore, Profile, Submission } from '../types/db';
 import { toCsv } from './csv';
 
 export const finalScore = (s: Submission) => s.instructor_score ?? s.validation_score;
+
+/** Index of member overrides by `${submissionId}:${studentId}`. */
+export const memberScoreIndex = (rows: MemberScore[]) => new Map(rows.map((m) => [`${m.submission_id}:${m.student_id}`, m]));
+
+/** A student's score for a submission: their individual override if the instructor set one, else the group grade. */
+export function scoreFor(s: Submission, studentId: string, overrides: Map<string, MemberScore>): number {
+  return overrides.get(`${s.id}:${studentId}`)?.score ?? finalScore(s);
+}
 
 /** Who "owns" a submission for grading: its group, or the student for legacy individual work. */
 export const ownerOf = (s: Pick<Submission, 'group_id' | 'student_id'>) => (s.group_id ? `g:${s.group_id}` : `u:${s.student_id}`);
@@ -20,16 +28,26 @@ export function bestByOwnerLesson(subs: Submission[]): Map<string, Submission> {
 }
 
 /** One row per student (class-record friendly); scores come from the student's group. */
-export function gradesCsv(students: Profile[], lessons: Lesson[], subs: Submission[], groups: Group[]): string {
+export function gradesCsv(students: Profile[], lessons: Lesson[], subs: Submission[], groups: Group[], memberScores: MemberScore[] = []): string {
   const best = bestByOwnerLesson(subs);
+  const overrides = memberScoreIndex(memberScores);
   const gname = new Map(groups.map((g) => [g.id, g.name]));
-  const header = ['Student', 'Section', 'Group', ...lessons.map((l) => l.title), 'Completed', 'Average'];
+  const header = ['Student', 'Section', 'Group', ...lessons.map((l) => l.title), 'Completed', 'Average', 'Notes'];
   const rows = students.map((st) => {
     const owner = ownerForStudent(st);
     const scores = lessons.map((l) => best.get(`${owner}:${l.id}`));
     const done = scores.filter(Boolean) as Submission[];
-    const avg = done.length ? Math.round(done.reduce((a, s) => a + finalScore(s), 0) / lessons.length) : 0;
-    return [st.full_name, st.section ?? '', st.group_id ? (gname.get(st.group_id) ?? '') : '(no group)', ...scores.map((s) => (s ? finalScore(s) : '')), `${done.length}/${lessons.length}`, avg];
+    const avg = done.length ? Math.round(done.reduce((a, s) => a + scoreFor(s, st.id, overrides), 0) / lessons.length) : 0;
+    const adjusted = done.filter((s) => overrides.has(`${s.id}:${st.id}`)).length;
+    return [
+      st.full_name,
+      st.section ?? '',
+      st.group_id ? (gname.get(st.group_id) ?? '') : '(no group)',
+      ...scores.map((s) => (s ? scoreFor(s, st.id, overrides) : '')),
+      `${done.length}/${lessons.length}`,
+      avg,
+      adjusted ? `${adjusted} individually adjusted` : '',
+    ];
   });
   return toCsv([header, ...rows]);
 }

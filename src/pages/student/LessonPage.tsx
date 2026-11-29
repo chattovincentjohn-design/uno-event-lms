@@ -9,7 +9,7 @@ import { Empty, Markdown } from '../../components/ui';
 import CodeInspector from '../../components/CodeInspector';
 import LabWorkbench from '../../components/LabWorkbench';
 import TeamCard from '../../components/TeamCard';
-import { loadTeam, loadTeamSubmissions } from '../../lib/team';
+import { loadMyScores, loadTeam, loadTeamSubmissions } from '../../lib/team';
 import SubmissionCard from '../../components/SubmissionCard';
 
 type Tab = 'overview' | 'code' | 'lab' | 'subs';
@@ -23,12 +23,13 @@ export default function LessonPage() {
     const lesson = lessons.find((l) => l.id === lessonId);
     const team = profile?.role === 'student' ? await loadTeam(profile) : null;
     const subs = team ? await loadTeamSubmissions(team, lessonId) : [];
+    const mine = team ? await loadMyScores(team) : new Map();
     const people = team ? new Map(team.members.map((m) => [m.id, m.full_name])) : new Map<string, string>();
-    return { lesson, module: modules.find((m) => m.id === lesson?.module_id), subs, team, people };
+    return { lesson, module: modules.find((m) => m.id === lesson?.module_id), subs, team, people, mine };
   }, [lessonId, profile?.id]);
 
   if (!data) return <div className="text-slate-400">Loading…</div>;
-  const { lesson, module, subs, team, people } = data;
+  const { lesson, module, subs, team, people, mine } = data;
   if (!lesson) return <Empty>Lesson not found.</Empty>;
   const ex = lesson.expected_events_json;
   const isInstructor = profile?.role === 'instructor';
@@ -126,7 +127,7 @@ export default function LessonPage() {
       )}
       {tab === 'subs' && (
         <div className="space-y-3">
-          {subs.length ? subs.map((s) => <SubmissionCard key={s.id} s={s} submittedBy={people.get(s.student_id)} />) : <Empty>No submissions from your group yet. Record a trace in the Lab Workbench and submit it.</Empty>}
+          {subs.length ? subs.map((s) => <SubmissionCard key={s.id} s={s} submittedBy={people.get(s.student_id)} myScore={mine.get(s.id)} />) : <Empty>No submissions from your group yet. Record a trace in the Lab Workbench and submit it.</Empty>}
         </div>
       )}
     </div>

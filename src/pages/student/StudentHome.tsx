@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAsync } from '../../hooks/useAsync';
 import { store } from '../../lib/store';
 import { bestByOwnerLesson, finalScore, ownerForStudent } from '../../lib/grading';
-import { loadTeam, loadTeamSubmissions } from '../../lib/team';
+import { loadMyScores, loadTeam, loadTeamSubmissions } from '../../lib/team';
 import TeamCard from '../../components/TeamCard';
 import { KIT_PROJECT_TITLES } from '../../data/curriculum';
 import { ScoreBadge, StatusPill } from '../../components/ui';
@@ -12,8 +12,8 @@ export default function StudentHome() {
   const { profile } = useAuth();
   const [data] = useAsync(async () => {
     const team = await loadTeam(profile!);
-    const [modules, lessons, subs] = await Promise.all([store.listModules(), store.listLessons(), loadTeamSubmissions(team)]);
-    return { modules, lessons, subs, team };
+    const [modules, lessons, subs, mine] = await Promise.all([store.listModules(), store.listLessons(), loadTeamSubmissions(team), loadMyScores(team)]);
+    return { modules, lessons, subs, team, mine };
   }, [profile?.id]);
   if (!data) return <div className="text-slate-400">Loading curriculum…</div>;
   const best = bestByOwnerLesson(data.subs);
@@ -59,7 +59,7 @@ export default function StudentHome() {
                   <Link key={l.id} to={`/lesson/${l.id}`} className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 transition hover:border-uno-500">
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-medium text-slate-100">{l.title}</span>
-                      <ScoreBadge score={b ? finalScore(b) : null} title="Best score" />
+                      <ScoreBadge score={b ? (data.mine.get(b.id)?.score ?? finalScore(b)) : null} title={b && data.mine.has(b.id) ? 'Your individually adjusted score' : 'Group score'} />
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {l.kit_project_refs.map((r) => (

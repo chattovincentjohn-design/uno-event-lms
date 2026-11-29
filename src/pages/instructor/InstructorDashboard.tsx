@@ -19,10 +19,18 @@ interface Row {
 
 export default function InstructorDashboard() {
   const [data, , reload] = useAsync(async () => {
-    const [profiles, modules, lessons, subs, groups] = await Promise.all([store.listProfiles(), store.listModules(), store.listLessons(), store.listSubmissions(), store.listGroups()]);
+    const [profiles, modules, lessons, subs, groups, memberScores] = await Promise.all([
+      store.listProfiles(),
+      store.listModules(),
+      store.listLessons(),
+      store.listSubmissions(),
+      store.listGroups(),
+      store.listMemberScores(),
+    ]);
     const order = new Map(modules.map((m) => [m.id, m.order_index]));
     lessons.sort((a, b) => (order.get(a.module_id) ?? 0) - (order.get(b.module_id) ?? 0) || a.order_index - b.order_index);
-    return { profiles, lessons, subs, groups };
+    const adjustedSubs = new Set(memberScores.map((m) => m.submission_id));
+    return { profiles, lessons, subs, groups, memberScores, adjustedSubs };
   }, []);
   useEffect(() => store.subscribeSubmissions(reload), [reload]);
   const [section, setSection] = useState('ALL');
@@ -73,7 +81,7 @@ export default function InstructorDashboard() {
           <button
             className="btn-primary"
             title="One row per student; scores come from the student's group"
-            onClick={() => downloadText(`grades_${section}_${new Date().toISOString().slice(0, 10)}.csv`, gradesCsv(view.students, data.lessons, view.subs, data.groups))}
+            onClick={() => downloadText(`grades_${section}_${new Date().toISOString().slice(0, 10)}.csv`, gradesCsv(view.students, data.lessons, view.subs, data.groups, data.memberScores))}
           >
             ⬇ Grades CSV
           </button>
@@ -162,6 +170,11 @@ export default function InstructorDashboard() {
                               title={`${s.status} · by ${nameOf.get(s.student_id) ?? '?'} · ${s.static_audit_json.findings.filter((f) => f.severity === 'error').length} errors`}
                             >
                               <ScoreBadge score={finalScore(s)} />
+                              {data.adjustedSubs.has(s.id) && (
+                                <span className="absolute -bottom-1.5 -right-1.5 text-[10px] font-bold text-amber-300" title="Some members have an individual score">
+                                  ±
+                                </span>
+                              )}
                               {(s.status === 'auto_graded' || s.status === 'submitted') && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-sky-400" />}
                             </button>
                           ) : (
@@ -180,7 +193,7 @@ export default function InstructorDashboard() {
           </div>
         )}
         <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-500">
-          <span className="h-2 w-2 rounded-full bg-sky-400" /> awaiting instructor review · a group's grade counts for every member (see Grades CSV)
+          <span className="h-2 w-2 rounded-full bg-sky-400" /> awaiting instructor review · <span className="font-bold text-amber-300">±</span> some members individually adjusted · a group's grade counts for every member unless adjusted (see Grades CSV)
         </div>
       </section>
 

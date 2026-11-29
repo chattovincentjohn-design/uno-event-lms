@@ -317,3 +317,22 @@ revoke execute on function public.guard_submission_insert() from public, anon, a
 drop policy if exists submissions_select on public.submissions;
 create policy submissions_select on public.submissions for select to authenticated
   using (student_id = auth.uid() or public.is_instructor() or (group_id is not null and group_id = public.my_group_id()));
+
+-- ---------------------------------------------------------------- per-member grade adjustments
+-- Optional instructor override of a group submission's grade for one member. Students read only their own.
+create table if not exists public.member_scores (
+  submission_id  uuid not null references public.submissions (id) on delete cascade,
+  student_id     uuid not null references public.profiles (id) on delete cascade,
+  score          int  not null check (score between 0 and 100),
+  note           text,
+  updated_at     timestamptz not null default now(),
+  primary key (submission_id, student_id)
+);
+alter table public.member_scores enable row level security;
+revoke all on public.member_scores from anon;
+drop policy if exists member_scores_select on public.member_scores;
+create policy member_scores_select on public.member_scores for select to authenticated
+  using (student_id = auth.uid() or public.is_instructor());
+drop policy if exists member_scores_write on public.member_scores;
+create policy member_scores_write on public.member_scores for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());

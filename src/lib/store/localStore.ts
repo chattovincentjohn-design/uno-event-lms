@@ -1,4 +1,4 @@
-import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 import { SEED } from '../../data/sketches';
 import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
 import type { DataStore, SignUpInput } from './types';
@@ -33,6 +33,7 @@ const MAX_LOGS = 4000;
 interface DB {
   profiles: Profile[];
   groups: Group[];
+  member_scores: MemberScore[];
   modules: Module[];
   lessons: Lesson[];
   submissions: Submission[];
@@ -52,6 +53,7 @@ function seed(): DB {
   return {
     profiles,
     groups,
+    member_scores: [],
     modules: SEED.modules,
     lessons: SEED.lessons,
     submissions: demoSubmissions(SEED.lessons, profiles, groups),
@@ -85,7 +87,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return parsed;
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [] };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -214,6 +216,8 @@ export class LocalStore implements DataStore {
   async deleteLesson(id: string) {
     this.db.lessons = this.db.lessons.filter((l) => l.id !== id);
     this.db.submissions = this.db.submissions.filter((s) => s.lesson_id !== id);
+    const live = new Set(this.db.submissions.map((s) => s.id));
+    this.db.member_scores = this.db.member_scores.filter((m) => live.has(m.submission_id));
     this.persist();
     this.broadcast({ type: 'curriculum' });
   }
@@ -238,6 +242,19 @@ export class LocalStore implements DataStore {
     this.subSubs.forEach((cb) => cb());
     this.broadcast({ type: 'submissions' });
     return row;
+  }
+  async listMemberScores(submissionId?: string) {
+    const me = this.me();
+    return this.db.member_scores.filter((m) => (!submissionId || m.submission_id === submissionId) && (me?.role === 'instructor' || m.student_id === me?.id));
+  }
+  async setMemberScore(submissionId: string, studentId: string, score: number | null, note: string | null) {
+    if (this.me()?.role !== 'instructor') throw new Error('Only instructors can adjust member scores.');
+    this.db.member_scores = this.db.member_scores.filter((m) => !(m.submission_id === submissionId && m.student_id === studentId));
+    if (score !== null)
+      this.db.member_scores.push({ submission_id: submissionId, student_id: studentId, score: Math.max(0, Math.min(100, Math.round(score))), note: note || null, updated_at: new Date().toISOString() });
+    this.persist();
+    this.subSubs.forEach((cb) => cb());
+    this.broadcast({ type: 'submissions' });
   }
   async gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }) {
     const s = this.db.submissions.find((x) => x.id === id);

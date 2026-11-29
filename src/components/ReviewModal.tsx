@@ -7,6 +7,7 @@ import CodeView from './CodeView';
 import StateVisualizer from './StateVisualizer';
 import TimingPlot from './TimingPlot';
 import ValidationReport from './ValidationReport';
+import MemberAdjustments from './MemberAdjustments';
 import { Modal, StatusPill, relTime } from './ui';
 
 export default function ReviewModal({ sub, lesson, student, group, onClose, onSaved }: { sub: Submission | null; lesson?: Lesson; student?: Profile; group?: Group; onClose: () => void; onSaved: () => void }) {
@@ -44,7 +45,7 @@ export default function ReviewModal({ sub, lesson, student, group, onClose, onSa
         <StatusPill status={sub.status} />
         <span>{group?.section ?? student?.section}</span>
         <span>submitted by {student?.full_name ?? 'unknown'}</span>
-        {group && <span className="chip bg-uno-500/15 text-uno-300">grade applies to every member of {group.name}</span>}
+        {group && <span className="chip bg-uno-500/15 text-uno-300">grade applies to every member of {group.name} unless adjusted below</span>}
         <span>submitted {relTime(sub.submitted_at)}</span>
         <span>{sub.event_trace_json.length} frames</span>
         <button className="btn-ghost ml-auto px-2 py-1 text-xs" onClick={() => downloadText(`${student?.full_name ?? 'student'}_${lesson?.simulator_firmware ?? 'lab'}.ino`, sub.sketch_code, 'text/plain')}>
@@ -74,11 +75,11 @@ export default function ReviewModal({ sub, lesson, student, group, onClose, onSa
       )}
       <div className="mt-4 grid gap-3 border-t border-slate-800 pt-4 md:grid-cols-[10rem_1fr_auto]">
         <div>
-          <label className="label">Score override</label>
+          <label className="label">{group ? 'Group score' : 'Score override'}</label>
           <input className="input" type="number" min={0} max={100} placeholder={`auto ${sub.validation_score}`} value={score} onChange={(e) => setScore(e.target.value)} />
         </div>
         <div>
-          <label className="label">Feedback to student</label>
+          <label className="label">{group ? 'Feedback to the group' : 'Feedback to student'}</label>
           <textarea className="input h-20" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Great FSM! Your ISR still calls Serial.print(); move it to loop()." />
         </div>
         <div className="flex flex-col justify-end gap-2">
@@ -90,6 +91,7 @@ export default function ReviewModal({ sub, lesson, student, group, onClose, onSa
           </button>
         </div>
       </div>
+      {group && <MemberAdjustments sub={sub} group={group} onChanged={onSaved} />}
     </Modal>
   );
 }

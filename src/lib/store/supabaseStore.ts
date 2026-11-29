@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 import type { DataStore, SignUpInput } from './types';
 
 /**
@@ -162,6 +162,24 @@ export class SupabaseStore implements DataStore {
       throw error;
     }
     return data as Submission;
+  }
+  listMemberScores(submissionId?: string) {
+    let q = this.sb.from('member_scores').select('*');
+    if (submissionId) q = q.eq('submission_id', submissionId);
+    return this.rows<MemberScore[]>(q);
+  }
+  async setMemberScore(submissionId: string, studentId: string, score: number | null, note: string | null) {
+    if (score === null) {
+      await this.rows(this.sb.from('member_scores').delete().eq('submission_id', submissionId).eq('student_id', studentId));
+      return;
+    }
+    await this.rows(
+      this.sb
+        .from('member_scores')
+        .upsert({ submission_id: submissionId, student_id: studentId, score: Math.max(0, Math.min(100, Math.round(score))), note: note || null, updated_at: new Date().toISOString() })
+        .select('submission_id')
+        .single(),
+    );
   }
   gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }) {
     return this.rows<Submission>(

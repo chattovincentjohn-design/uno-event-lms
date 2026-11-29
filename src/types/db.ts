@@ -206,4 +206,13 @@ export interface EventLog {
 }
 
 export type NewEventLog = Omit<EventLog, 'id'>;
+/** Optional per-member override of a group submission's grade (instructor only). */
+export interface MemberScore {
+  submission_id: string;
+  student_id: string;
+  score: number;
+  note: string | null;
+  updated_at: string;
+}
+
 export type NewSubmission = Omit<Submission, 'id' | 'instructor_score' | 'instructor_feedback' | 'graded_at'>;

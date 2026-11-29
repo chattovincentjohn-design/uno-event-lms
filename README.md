@@ -21,7 +21,7 @@ With no Supabase keys the app runs in **local demo mode**: localStorage for data
 6. In Supabase **Authentication → URL Configuration**, set **Site URL** to your deployed URL so confirmation emails link back to the app. For a classroom, you can turn off **Confirm email** under Authentication → Providers → Email.
 
 ## Lab groups
-All labs are group work. Instructors create groups and assign students under **Groups**. Any member can submit for the group; every member sees the group's submissions and feedback; the grade counts for every member (the Grades CSV has one row per student with their group). Students cannot change groups; the database enforces this, and a student without a group cannot submit.
+All labs are group work. Instructors create groups and assign students under **Groups**. Any member can submit for the group; every member sees the group's submissions and feedback; the grade counts for every member (the Grades CSV has one row per student with their group). In the review dialog you can optionally give one member an **individual score** (e.g. absent during the lab); it replaces the group grade for that member only, and each student sees only their own adjustment. Students cannot change groups; the database enforces this, and a student without a group cannot submit.
 
 ## Scripts
 | Command | What it does |

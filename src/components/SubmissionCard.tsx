@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import type { Submission } from '../types/db';
+import type { MemberScore, Submission } from '../types/db';
 import { finalScore } from '../lib/grading';
 import CodeView from './CodeView';
 import ValidationReport from './ValidationReport';
 import { ScoreBadge, StatusPill, relTime } from './ui';
 
-export default function SubmissionCard({ s, title, submittedBy }: { s: Submission; title?: string; submittedBy?: string }) {
+export default function SubmissionCard({ s, title, submittedBy, myScore }: { s: Submission; title?: string; submittedBy?: string; myScore?: MemberScore }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="card p-3">
@@ -23,6 +23,13 @@ export default function SubmissionCard({ s, title, submittedBy }: { s: Submissio
           {open ? 'Hide details' : 'Show report'}
         </button>
       </div>
+      {myScore && (
+        <div className="mt-2 rounded-md border-l-2 border-amber-400 bg-amber-500/10 p-2 text-sm text-slate-200">
+          <span className="text-xs font-semibold uppercase text-amber-300">Your individual score · </span>
+          <b>{myScore.score}</b> <span className="text-slate-400">(group grade {finalScore(s)})</span>
+          {myScore.note && <span className="text-slate-300"> · {myScore.note}</span>}
+        </div>
+      )}
       {s.instructor_feedback && (
         <div className="mt-2 rounded-md border-l-2 border-uno-400 bg-uno-500/10 p-2 text-sm text-slate-200">
           <span className="text-xs font-semibold uppercase text-uno-300">Instructor feedback · </span>

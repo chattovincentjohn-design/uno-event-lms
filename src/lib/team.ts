@@ -1,4 +1,4 @@
-import type { Group, Profile, Submission } from '../types/db';
+import type { Group, MemberScore, Profile, Submission } from '../types/db';
 import { store } from './store';
 
 export interface Team {
@@ -22,4 +22,10 @@ export async function loadTeam(fallback: Profile): Promise<Team> {
 export async function loadTeamSubmissions(team: Team, lessonId?: string): Promise<Submission[]> {
   if (!team.me.group_id) return store.listSubmissions({ student_id: team.me.id, lesson_id: lessonId });
   return store.listSubmissions({ group_id: team.me.group_id, lesson_id: lessonId });
+}
+
+/** The signed-in student's individual score adjustments, keyed by submission id. */
+export async function loadMyScores(team: Team): Promise<Map<string, MemberScore>> {
+  const rows = await store.listMemberScores().catch(() => [] as MemberScore[]);
+  return new Map(rows.filter((m) => m.student_id === team.me.id).map((m) => [m.submission_id, m]));
 }

@@ -1,4 +1,4 @@
-import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 
 export interface SignUpInput {
   email: string;
@@ -44,6 +44,10 @@ export interface DataStore {
   listSubmissions(filter?: { student_id?: string; lesson_id?: string; group_id?: string }): Promise<Submission[]>;
   createSubmission(s: NewSubmission): Promise<Submission>;
   gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }): Promise<Submission>;
+  /** Instructors see all member scores; students only their own. Optionally limit to one submission. */
+  listMemberScores(submissionId?: string): Promise<MemberScore[]>;
+  /** Instructor only. score = null removes the member's override (they get the group grade again). */
+  setMemberScore(submissionId: string, studentId: string, score: number | null, note: string | null): Promise<void>;
   // ---- telemetry ----
   insertEventLogs(rows: NewEventLog[]): Promise<void>;
   listRecentEventLogs(limit: number): Promise<EventLog[]>;
