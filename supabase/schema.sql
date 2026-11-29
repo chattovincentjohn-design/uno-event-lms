@@ -215,3 +215,32 @@ revoke execute on function public.prune_event_logs() from public, anon, authenti
 -- is_instructor() is used inside RLS policies, so signed-in users must be able to run it.
 revoke execute on function public.is_instructor() from public, anon;
 grant execute on function public.is_instructor() to authenticated;
+
+-- ---------------------------------------------------------------- instructor allowlist
+-- Emails listed here become instructors automatically when they sign up (everyone else is a student).
+-- Manage it from the SQL editor:  insert into public.instructor_emails (email) values ('prof@yourschool.edu');
+create table if not exists public.instructor_emails (
+  email      text primary key check (email = lower(email)),
+  added_at   timestamptz not null default now()
+);
+alter table public.instructor_emails enable row level security;
+revoke all on public.instructor_emails from anon, authenticated;
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, full_name, section, role)
+  values (new.id,
+          coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)),
+          nullif(new.raw_user_meta_data ->> 'section', ''),
+          case when exists (select 1 from public.instructor_emails where email = lower(new.email))
+               then 'instructor'::public.user_role else 'student'::public.user_role end)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+
+-- Promote already-registered allowlisted accounts.
+update public.profiles p set role = 'instructor'
+from auth.users u
+where u.id = p.id and lower(u.email) in (select email from public.instructor_emails);

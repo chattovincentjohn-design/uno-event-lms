@@ -114,7 +114,7 @@ export default function LoginPage() {
             <button className="btn-primary" disabled={busy}>
               {mode === 'signin' ? 'Sign in' : 'Create account'}
             </button>
-            <p className="text-xs text-slate-500">New accounts are students. Instructors are promoted in SQL: <code>update profiles set role = 'instructor' where id = '…';</code></p>
+            <p className="text-xs text-slate-500">New accounts are students unless the email is on the instructor allowlist (<code>public.instructor_emails</code>).</p>
           </form>
         )}
         {error && <div className="mt-3 rounded-lg border border-rose-700/50 bg-rose-950/50 p-3 text-sm text-rose-200">{error}</div>}
