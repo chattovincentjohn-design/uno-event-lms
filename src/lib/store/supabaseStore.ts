@@ -43,7 +43,12 @@ export class SupabaseStore implements DataStore {
       password: input.password,
       options: { data: { full_name: input.full_name, section: input.section }, emailRedirectTo: window.location.origin + window.location.pathname },
     });
-    if (error) throw error;
+    if (error) {
+      if (/email rate limit/i.test(error.message))
+        throw new Error('Sign-up is temporarily unavailable: the confirmation-email limit for this hour was reached. Try again in about an hour, or ask your instructor.');
+      if (/already registered/i.test(error.message)) throw new Error('An account with this email already exists. Use Sign in (or Forgot password?).');
+      throw error;
+    }
     if (!data.session) throw new Error('Check your email to confirm the account, then sign in.');
     const p = await this.profileFor(data.user!.id);
     if (!p) throw new Error('Profile was not created');
