@@ -13,7 +13,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [section, setSection] = useState('');
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
+  const [resetSent, setResetSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -80,9 +81,25 @@ export default function LoginPage() {
             className="card grid gap-3 p-5"
             onSubmit={(e) => {
               e.preventDefault();
+              if (mode === 'forgot') {
+                setBusy(true);
+                setError(null);
+                store
+                  .requestPasswordReset(email)
+                  .then(() => setResetSent(true))
+                  .catch((err: Error) => setError(err.message))
+                  .finally(() => setBusy(false));
+                return;
+              }
               run(() => (mode === 'signin' ? store.signIn(email, password) : store.signUp({ email, password, full_name: fullName, section })));
             }}
           >
+            {mode === 'forgot' ? (
+              <div>
+                <h2 className="font-semibold text-slate-100">Reset your password</h2>
+                <p className="mt-1 text-sm text-slate-400">Enter your school email. We'll send a link to set a new password. Open it in this same browser.</p>
+              </div>
+            ) : (
             <div className="flex gap-2">
               <button type="button" className={mode === 'signin' ? 'btn-primary' : 'btn-ghost'} onClick={() => setMode('signin')}>
                 Sign in
@@ -91,6 +108,7 @@ export default function LoginPage() {
                 Create student account
               </button>
             </div>
+            )}
             {mode === 'signup' && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -107,13 +125,48 @@ export default function LoginPage() {
               <label className="label">School email</label>
               <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
-            <div>
-              <label className="label">Password</label>
-              <input className="input" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-            <button className="btn-primary" disabled={busy}>
-              {mode === 'signin' ? 'Sign in' : 'Create account'}
-            </button>
+            {mode !== 'forgot' && (
+              <div>
+                <div className="flex items-baseline justify-between">
+                  <label className="label">Password</label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      className="text-xs text-uno-300 hover:text-uno-50 hover:underline"
+                      onClick={() => {
+                        setMode('forgot');
+                        setResetSent(false);
+                        setError(null);
+                      }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <input className="input" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+            )}
+            {mode === 'forgot' && resetSent ? (
+              <div className="rounded-lg border border-uno-500/50 bg-uno-500/10 p-3 text-sm text-uno-300">
+                ✉ If an account exists for <b>{email}</b>, a reset link is on its way. Check your inbox (and spam), then open the link in this browser.
+              </div>
+            ) : (
+              <button className="btn-primary" disabled={busy}>
+                {mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : busy ? 'Sending…' : 'Send reset link'}
+              </button>
+            )}
+            {mode === 'forgot' && (
+              <button
+                type="button"
+                className="text-sm text-slate-400 hover:text-slate-200"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                }}
+              >
+                ← Back to sign in
+              </button>
+            )}
             <p className="text-xs text-slate-500">New accounts are students unless the email is on the instructor allowlist (<code>public.instructor_emails</code>).</p>
           </form>
         )}

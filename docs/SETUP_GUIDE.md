@@ -72,4 +72,5 @@ void emitEvent(const char *name, int pin, const char *state) {
 
 ## 8. Local demo mode vs Supabase
 - With no `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`, the app runs fully in the browser (localStorage) with demo accounts. Open two tabs (instructor + student) to see live telemetry through BroadcastChannel.
+- **Email links (sign-up confirmation, Forgot password):** in Supabase → Authentication → URL Configuration set **Site URL** to the deployed app (e.g. `https://uno-event-lms.vercel.app`) and add `https://uno-event-lms.vercel.app/**` under **Redirect URLs**. Otherwise links point to `localhost:3000`. Reset links must be opened in the same browser that requested them (PKCE), and Supabase's built-in mailer sends only a few emails per hour. Configure custom SMTP for a whole class.
 - For a real class, create a Supabase project, run `supabase/schema.sql` then `supabase/seed.sql`, put the two keys in `.env`, and promote instructors with `update public.profiles set role = 'instructor' where id = '<auth user id>';`.

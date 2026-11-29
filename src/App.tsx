@@ -11,6 +11,7 @@ import TelemetryMonitor from './pages/instructor/TelemetryMonitor';
 import CurriculumManager from './pages/instructor/CurriculumManager';
 import SetupGuide from './pages/SetupGuide';
 import AccountPage from './pages/AccountPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import type { ReactElement } from 'react';
 import type { Role } from './types/db';
 
@@ -27,6 +28,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to={profile ? (profile.role === 'instructor' ? '/instructor' : '/student') : '/login'} replace />} />
         <Route path="/student" element={<Guard role="student"><StudentHome /></Guard>} />

@@ -56,6 +56,24 @@ export class SupabaseStore implements DataStore {
     const { data } = await this.sb.auth.getUser();
     return data.user?.email ?? null;
   }
+  async requestPasswordReset(email: string) {
+    // ?reset=1 survives the redirect (GoTrue appends &code=...), and main.tsx routes it to #/reset-password.
+    const redirectTo = `${window.location.origin}${window.location.pathname}?reset=1`;
+    const { error } = await this.sb.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+    if (error) {
+      if (/rate limit|security purposes|seconds/i.test(error.message)) throw new Error(`Too many requests. ${error.message}`);
+      throw new Error(error.message);
+    }
+  }
+  async completePasswordReset(newPassword: string) {
+    const { data } = await this.sb.auth.getSession();
+    if (!data.session) throw new Error('This reset link has expired or was opened in a different browser. Request a new link and open it in the same browser.');
+    const { error } = await this.sb.auth.updateUser({ password: newPassword });
+    if (error) {
+      if (/same/i.test(error.message)) throw new Error('The new password must be different from your old one.');
+      throw new Error(error.message);
+    }
+  }
   async changePassword(currentPassword: string, newPassword: string) {
     const email = await this.currentEmail();
     if (!email) throw new Error('You are not signed in.');

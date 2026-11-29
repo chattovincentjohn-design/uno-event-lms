@@ -134,6 +134,12 @@ export class LocalStore implements DataStore {
   async changePassword(): Promise<void> {
     throw new Error('Local demo accounts have no password. Connect Supabase to use real accounts.');
   }
+  async requestPasswordReset(): Promise<void> {
+    throw new Error('Local demo accounts have no password to reset.');
+  }
+  async completePasswordReset(): Promise<void> {
+    throw new Error('Local demo accounts have no password to reset.');
+  }
   async signOut() {
     session.set(null);
     this.authSubs.forEach((cb) => cb(null));

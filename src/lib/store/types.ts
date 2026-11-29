@@ -19,6 +19,10 @@ export interface DataStore {
   currentEmail(): Promise<string | null>;
   /** Verifies the current password, then sets a new one. Throws a user-readable Error. */
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
+  /** Emails a password-reset link that returns to #/reset-password. */
+  requestPasswordReset(email: string): Promise<void>;
+  /** Sets a new password for the session created by the reset link. */
+  completePasswordReset(newPassword: string): Promise<void>;
   onAuthChange(cb: (p: Profile | null) => void): () => void;
   // ---- people ----
   listProfiles(): Promise<Profile[]>;
