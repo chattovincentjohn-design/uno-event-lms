@@ -117,7 +117,14 @@ export default function LoginPage() {
             <p className="text-xs text-slate-500">New accounts are students unless the email is on the instructor allowlist (<code>public.instructor_emails</code>).</p>
           </form>
         )}
-        {error && <div className="mt-3 rounded-lg border border-rose-700/50 bg-rose-950/50 p-3 text-sm text-rose-200">{error}</div>}
+        {error &&
+          (/check your email/i.test(error) ? (
+            <div className="mt-3 rounded-lg border border-uno-500/50 bg-uno-500/10 p-3 text-sm text-uno-300">
+              ✉ Account created. Check your email and click the confirmation link, then come back and <b>Sign in</b>.
+            </div>
+          ) : (
+            <div className="mt-3 rounded-lg border border-rose-700/50 bg-rose-950/50 p-3 text-sm text-rose-200">{error}</div>
+          ))}
       </div>
     </div>
   );
