@@ -52,6 +52,23 @@ export class SupabaseStore implements DataStore {
   async signOut() {
     await this.sb.auth.signOut();
   }
+  async currentEmail() {
+    const { data } = await this.sb.auth.getUser();
+    return data.user?.email ?? null;
+  }
+  async changePassword(currentPassword: string, newPassword: string) {
+    const email = await this.currentEmail();
+    if (!email) throw new Error('You are not signed in.');
+    // Re-check the current password so an unattended, signed-in laptop can't be taken over.
+    const check = await this.sb.auth.signInWithPassword({ email, password: currentPassword });
+    if (check.error) throw new Error(/invalid/i.test(check.error.message) ? 'Current password is incorrect.' : check.error.message);
+    const { error } = await this.sb.auth.updateUser({ password: newPassword });
+    if (error) {
+      if (/same/i.test(error.message)) throw new Error('The new password must be different from the current one.');
+      if (/weak|short|characters/i.test(error.message)) throw new Error(`Password rejected by Supabase: ${error.message}`);
+      throw new Error(error.message);
+    }
+  }
   onAuthChange(cb: (p: Profile | null) => void) {
     const { data } = this.sb.auth.onAuthStateChange((_evt, session) => {
       if (!session) cb(null);

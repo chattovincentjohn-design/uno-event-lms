@@ -48,9 +48,9 @@ export default function Layout() {
             </span>
             {profile && (
               <>
-                <span className="text-slate-300">
+                <NavLink to="/account" className="rounded-md px-2 py-1 text-slate-300 hover:bg-slate-800" title="Account & password">
                   {profile.full_name} <span className="text-slate-500">· {profile.role}{profile.section ? ` · ${profile.section}` : ''}</span>
-                </span>
+                </NavLink>
                 <button className="btn-ghost" onClick={() => signOut().then(() => nav('/login'))}>
                   Sign out
                 </button>

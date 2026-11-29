@@ -128,6 +128,12 @@ export class LocalStore implements DataStore {
     this.persist();
     return this.signIn(p.id);
   }
+  async currentEmail() {
+    return null;
+  }
+  async changePassword(): Promise<void> {
+    throw new Error('Local demo accounts have no password. Connect Supabase to use real accounts.');
+  }
   async signOut() {
     session.set(null);
     this.authSubs.forEach((cb) => cb(null));

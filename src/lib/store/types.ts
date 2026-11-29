@@ -15,6 +15,10 @@ export interface DataStore {
   signIn(idOrEmail: string, password?: string): Promise<Profile>;
   signUp(input: SignUpInput): Promise<Profile>;
   signOut(): Promise<void>;
+  /** Email of the signed-in account (null in local demo mode, which has no email/password). */
+  currentEmail(): Promise<string | null>;
+  /** Verifies the current password, then sets a new one. Throws a user-readable Error. */
+  changePassword(currentPassword: string, newPassword: string): Promise<void>;
   onAuthChange(cb: (p: Profile | null) => void): () => void;
   // ---- people ----
   listProfiles(): Promise<Profile[]>;
