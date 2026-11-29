@@ -15,6 +15,7 @@ export default function LoginPage() {
   const [section, setSection] = useState('');
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [resetSent, setResetSent] = useState(false);
+  const [resetSentAt, setResetSentAt] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -86,7 +87,10 @@ export default function LoginPage() {
                 setError(null);
                 store
                   .requestPasswordReset(email)
-                  .then(() => setResetSent(true))
+                  .then(() => {
+                    setResetSent(true);
+                    setResetSentAt(new Date().toLocaleTimeString());
+                  })
                   .catch((err: Error) => setError(err.message))
                   .finally(() => setBusy(false));
                 return;
@@ -149,6 +153,10 @@ export default function LoginPage() {
             {mode === 'forgot' && resetSent ? (
               <div className="rounded-lg border border-uno-500/50 bg-uno-500/10 p-3 text-sm text-uno-300">
                 ✉ If an account exists for <b>{email}</b>, a reset link is on its way. Check your inbox (and spam), then open the link in this browser.
+                <span className="mt-1 block text-xs text-slate-400">Sent {resetSentAt}. Only the newest link works.</span>
+                <button type="button" className="mt-2 text-xs text-uno-300 underline hover:text-uno-50" onClick={() => setResetSent(false)}>
+                  Didn't get it? Send another link
+                </button>
               </div>
             ) : (
               <button className="btn-primary" disabled={busy}>
