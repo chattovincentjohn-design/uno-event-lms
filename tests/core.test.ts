@@ -175,3 +175,38 @@ describe('class roster import + matching', () => {
     expect(one('Jose Mangubat')).toHaveLength(0); // incomplete entry never auto-matches
   });
 });
+
+describe('class roster layouts + matching refinements', () => {
+  const fx = (f: string) => readFileSync(join(__dirname, 'fixtures', f), 'utf8');
+  it('reads bare-number headings and keeps names before the first heading', async () => {
+    const { parseRoster } = await import('../src/lib/roster');
+    const { groups, warnings } = parseRoster(fx('sample_bare_numbers.txt'));
+    expect(groups.map((g) => [g.name, g.members.length])).toEqual([
+      ['Unlabeled group', 2],
+      ['Group 1', 2],
+      ['Group 2', 2],
+    ]);
+    expect(warnings.some((w) => w.includes('Unlabeled group'))).toBe(true);
+    expect(groups[2].members[1].given_names).toBe('Gina');
+  });
+  it('reads spreadsheet rows: "N<TAB>Surname, Given" starts a group, TAB rows continue it', async () => {
+    const { parseRoster } = await import('../src/lib/roster');
+    const { groups, warnings } = parseRoster(fx('sample_tabbed.txt'));
+    expect(groups.map((g) => [g.name, g.members.map((m) => m.last_name)])).toEqual([
+      ['Group 1', ['Garcia', 'Ibarra']],
+      ['Group 2', ['Jacinto III', 'De Leon', 'Luna']],
+    ]);
+    expect(warnings).toEqual([]);
+  });
+  it('treats Jr/III as optional and accepts joined multi-word surnames', async () => {
+    const { nameMatches } = await import('../src/lib/roster');
+    const esteban = { last_name: 'Esteban Jr', given_names: 'Felix Uy' };
+    const deleon = { last_name: 'De Leon', given_names: 'Lara Mae Go' };
+    expect(nameMatches(esteban, 'Felix Esteban')).toBe(true);
+    expect(nameMatches(esteban, 'Felix Esteban Jr.')).toBe(true);
+    expect(nameMatches({ last_name: 'Jacinto III', given_names: 'Karlo Lim' }, 'Karlo Jacinto')).toBe(true);
+    expect(nameMatches(deleon, 'Lara Mae Deleon')).toBe(true);
+    expect(nameMatches(deleon, 'Lara De Leon')).toBe(true);
+    expect(nameMatches(deleon, 'Lara Leon')).toBe(false);
+  });
+});

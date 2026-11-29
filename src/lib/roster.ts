@@ -16,25 +16,38 @@ export interface ParsedGroup {
 
 const GROUP_HEADER = /(?:^|[:\s])(group|team|grupo)\s*([0-9]+|[a-z])\b\s*:?\s*$/i;
 const NUMBERED = /^\s*(?:\d+[.)]|[-*•])\s*/;
+/** A line that is only a group number, e.g. "1" or "2:" */
+const BARE_NUMBER = /^(\d{1,3})\s*:?\s*$/;
+/** "12<TAB>Surname, Given" (number, tab, name) as copied from a spreadsheet */
+const TAB_GROUP_ROW = /^\s*(\d{1,3})\t+\s*([^\t].*,.*)$/;
 
 /** Parses "Group 1 / 1. Last, Given Middle" style lists (pasted from chat, Word, Sheets). */
 export function parseRoster(text: string): { groups: ParsedGroup[]; warnings: string[] } {
   const groups: ParsedGroup[] = [];
   const warnings: string[] = [];
   let current: ParsedGroup | null = null;
+  let unlabeled: ParsedGroup | null = null;
+  const startGroup = (label: string) => {
+    current = { name: `Group ${label.toUpperCase()}`, members: [] };
+    groups.push(current);
+  };
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/\t/g, ' ').trim();
+    // Spreadsheet layout: "3<TAB>Surname, Given" starts group 3 (continuation rows start with a TAB).
+    const tabbed = raw.match(TAB_GROUP_ROW);
+    if (tabbed) startGroup(tabbed[1]);
+    const line = (tabbed ? tabbed[2] : raw).replace(/\t/g, ' ').trim();
     if (!line) continue;
-    const header = line.match(GROUP_HEADER);
-    if (header && !NUMBERED.test(line)) {
-      current = { name: `Group ${header[2].toUpperCase()}`, members: [] };
-      groups.push(current);
+    const header = line.match(GROUP_HEADER) ?? line.match(BARE_NUMBER);
+    if (header && !tabbed && (!NUMBERED.test(line) || BARE_NUMBER.test(line))) {
+      startGroup(header[header.length - 1]);
       continue;
     }
     if (!NUMBERED.test(line) && !line.includes(',')) continue; // e.g. "Section 3A groupings:"
     if (!current) {
-      warnings.push(`Skipped "${line}": no "Group N" heading above it.`);
-      continue;
+      // names listed before any heading: keep them together so nothing is lost
+      unlabeled = { name: 'Unlabeled group', members: [] };
+      groups.push(unlabeled);
+      current = unlabeled;
     }
     const body = line.replace(NUMBERED, '').trim();
     const comma = body.indexOf(',');
@@ -58,6 +71,7 @@ export function parseRoster(text: string): { groups: ParsedGroup[]; warnings: st
     }
     current.members.push({ last_name: last, given_names: given, note });
   }
+  if (unlabeled) warnings.push(`${(unlabeled as ParsedGroup).members.length} name(s) appear before the first group heading and were put in "Unlabeled group". Add a heading (e.g. "Group 0") above them, or rename the group after importing.`);
   for (const g of groups) if (!g.members.length) warnings.push(`${g.name} has no members.`);
   return { groups: groups.filter((g) => g.members.length), warnings };
 }
@@ -83,11 +97,22 @@ export interface RosterLike {
 }
 
 /** Same rule as SQL: every surname token typed + at least one given-name token typed. */
+const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
+/** Surname words that must be typed: generational suffixes (Jr, III) are optional. */
+export function surnameTokens(last: string): string[] {
+  const all = normalizeName(last);
+  const core = all.filter((t) => !SUFFIXES.has(t));
+  return core.length ? core : all;
+}
+
+/** Same rule as SQL: the surname typed (word by word, or joined like "Delacruz") + at least one given-name word. */
 export function nameMatches(entry: Pick<RosterLike, 'last_name' | 'given_names'>, fullName: string): boolean {
   const typed = new Set(normalizeName(fullName));
-  const last = normalizeName(entry.last_name);
+  const last = surnameTokens(entry.last_name);
   const given = normalizeName(entry.given_names);
-  return last.length > 0 && given.length > 0 && last.every((t) => typed.has(t)) && given.some((t) => typed.has(t));
+  if (!last.length || !given.length) return false;
+  const surnameOk = last.every((t) => typed.has(t)) || (last.length > 1 && typed.has(last.join('')));
+  return surnameOk && given.some((t) => typed.has(t));
 }
 
 /** Unclaimed roster entries that match a name; auto-linking only happens when exactly one matches. */

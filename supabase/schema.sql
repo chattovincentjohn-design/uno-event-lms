@@ -365,6 +365,13 @@ language sql immutable set search_path = public as $$
            '[.''’-]', '', 'g'), '[^a-z0-9]+', ' ', 'g')), ' '), ''), '{}');
 $$;
 
+-- Surname words a student must type: generational suffixes (Jr, Sr, II, III, IV, V) are optional.
+create or replace function public.surname_tokens(s text) returns text[]
+language sql immutable set search_path = public as $$
+  select case when cardinality(core) = 0 then public.name_tokens(s) else core end
+  from (select array(select t from unnest(public.name_tokens(s)) t where t not in ('jr', 'sr', 'ii', 'iii', 'iv', 'v')) as core) q;
+$$;
+
 -- Places a student in their roster group when exactly one unclaimed entry matches their name.
 create or replace function public.claim_roster_entry(p_student uuid) returns uuid
 language plpgsql security definer set search_path = public as $$
@@ -379,9 +386,10 @@ begin
   select count(*), (array_agg(r.id))[1], (array_agg(r.group_id))[1] into v_count, v_entry, v_group
   from public.roster_entries r
   where r.student_id is null
-    and cardinality(public.name_tokens(r.last_name)) > 0
+    and cardinality(public.surname_tokens(r.last_name)) > 0
     and cardinality(public.name_tokens(r.given_names)) > 0
-    and public.name_tokens(r.last_name) <@ v_typed
+    and (public.surname_tokens(r.last_name) <@ v_typed
+         or (cardinality(public.surname_tokens(r.last_name)) > 1 and array_to_string(public.surname_tokens(r.last_name), '') = any (v_typed)))
     and public.name_tokens(r.given_names) && v_typed;
   if v_count <> 1 then return null; end if;
   update public.roster_entries set student_id = p_student where id = v_entry and student_id is null;
