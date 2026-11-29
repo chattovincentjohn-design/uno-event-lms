@@ -7,6 +7,7 @@ import { auditSketch } from '../lib/staticAudit';
 import { validateSubmission, type FullValidation } from '../lib/traceValidator';
 import { downloadText } from '../lib/csv';
 import { store } from '../lib/store';
+import type { Team } from '../lib/team';
 import KitBoard from './KitBoard';
 import SerialMonitor from './SerialMonitor';
 import StateVisualizer from './StateVisualizer';
@@ -50,7 +51,7 @@ function SimulatorPane({ spec, onLine, onSys, onHandle, onScenarioStart }: { spe
   );
 }
 
-export default function LabWorkbench({ lesson, profile, onSubmitted }: { lesson: Lesson; profile: Profile; onSubmitted: () => void }) {
+export default function LabWorkbench({ lesson, profile, team, onSubmitted }: { lesson: Lesson; profile: Profile; team?: Team | null; onSubmitted: () => void }) {
   const spec = FIRMWARE_SPECS[lesson.simulator_firmware];
   const isStudent = profile.role === 'student';
   const [source, setSource] = useState<EventSource>('simulator');
@@ -113,6 +114,7 @@ export default function LabWorkbench({ lesson, profile, onSubmitted }: { lesson:
       await store.createSubmission({
         lesson_id: lesson.id,
         student_id: profile.id,
+        group_id: team?.group?.id ?? null,
         sketch_code: sketch,
         event_trace_json: stream.trace,
         static_audit_json: v.audit,
@@ -121,7 +123,7 @@ export default function LabWorkbench({ lesson, profile, onSubmitted }: { lesson:
         status: 'auto_graded',
         submitted_at: new Date().toISOString(),
       });
-      setNotice(`Submitted ✔ Auto score ${v.score}. Your instructor can now review it.`);
+      setNotice(`Submitted ✔ for ${team?.group?.name ?? 'your group'} · auto score ${v.score}. Your whole group can see it, and your instructor can now review it.`);
       onSubmitted();
     } catch (e) {
       setNotice(`Submit failed: ${(e as Error).message}`);
@@ -236,8 +238,13 @@ export default function LabWorkbench({ lesson, profile, onSubmitted }: { lesson:
             ✓ Validate sketch + trace
           </button>
           {isStudent && (
-            <button className="btn-primary" onClick={submit} disabled={submitting}>
-              {submitting ? 'Submitting…' : 'Submit sketch + event log'}
+            <button
+              className="btn-primary"
+              onClick={submit}
+              disabled={submitting || !team?.group}
+              title={team?.group ? `Submits for ${team.group.name}` : 'You must be in a lab group to submit'}
+            >
+              {submitting ? 'Submitting…' : team?.group ? `Submit for ${team.group.name}` : 'Submit (join a group first)'}
             </button>
           )}
           <span className="text-xs text-slate-500">

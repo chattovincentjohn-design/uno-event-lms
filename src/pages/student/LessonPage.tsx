@@ -8,6 +8,8 @@ import { pinLabel } from '../../lib/protocol';
 import { Empty, Markdown } from '../../components/ui';
 import CodeInspector from '../../components/CodeInspector';
 import LabWorkbench from '../../components/LabWorkbench';
+import TeamCard from '../../components/TeamCard';
+import { loadTeam, loadTeamSubmissions } from '../../lib/team';
 import SubmissionCard from '../../components/SubmissionCard';
 
 type Tab = 'overview' | 'code' | 'lab' | 'subs';
@@ -19,12 +21,14 @@ export default function LessonPage() {
   const [data, , reload] = useAsync(async () => {
     const [lessons, modules] = await Promise.all([store.listLessons(), store.listModules()]);
     const lesson = lessons.find((l) => l.id === lessonId);
-    const subs = profile?.role === 'student' ? await store.listSubmissions({ student_id: profile.id, lesson_id: lessonId }) : [];
-    return { lesson, module: modules.find((m) => m.id === lesson?.module_id), subs };
+    const team = profile?.role === 'student' ? await loadTeam(profile) : null;
+    const subs = team ? await loadTeamSubmissions(team, lessonId) : [];
+    const people = team ? new Map(team.members.map((m) => [m.id, m.full_name])) : new Map<string, string>();
+    return { lesson, module: modules.find((m) => m.id === lesson?.module_id), subs, team, people };
   }, [lessonId, profile?.id]);
 
   if (!data) return <div className="text-slate-400">Loading…</div>;
-  const { lesson, module, subs } = data;
+  const { lesson, module, subs, team, people } = data;
   if (!lesson) return <Empty>Lesson not found.</Empty>;
   const ex = lesson.expected_events_json;
   const isInstructor = profile?.role === 'instructor';
@@ -50,7 +54,7 @@ export default function LessonPage() {
             ['overview', 'Overview & Pinout'],
             ['code', 'Blocking vs Event-Driven'],
             ['lab', 'Lab Workbench'],
-            ...(isInstructor ? [] : [['subs', `My Submissions (${subs.length})`]]),
+            ...(isInstructor ? [] : [['subs', `Group Submissions (${subs.length})`]]),
           ] as [Tab, string][]
         ).map(([k, label]) => (
           <button key={k} className={`tab ${tab === k ? 'tab-active' : ''}`} onClick={() => setTab(k)}>
@@ -114,10 +118,15 @@ export default function LessonPage() {
         </div>
       )}
       {tab === 'code' && <CodeInspector lesson={lesson} canSeeSolution={isInstructor || lesson.solution_visible} />}
-      {tab === 'lab' && profile && <LabWorkbench lesson={lesson} profile={profile} onSubmitted={reload} />}
+      {tab === 'lab' && profile && (
+        <div className="space-y-3">
+          {team && <TeamCard team={team} compact />}
+          <LabWorkbench lesson={lesson} profile={profile} team={team} onSubmitted={reload} />
+        </div>
+      )}
       {tab === 'subs' && (
         <div className="space-y-3">
-          {subs.length ? subs.map((s) => <SubmissionCard key={s.id} s={s} />) : <Empty>No submissions yet. Record a trace in the Lab Workbench and submit it.</Empty>}
+          {subs.length ? subs.map((s) => <SubmissionCard key={s.id} s={s} submittedBy={people.get(s.student_id)} />) : <Empty>No submissions from your group yet. Record a trace in the Lab Workbench and submit it.</Empty>}
         </div>
       )}
     </div>

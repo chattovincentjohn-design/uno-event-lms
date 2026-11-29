@@ -1,41 +1,51 @@
-import type { Lesson, Profile, Submission } from '../types/db';
+import type { Group, Lesson, Profile, Submission } from '../types/db';
 import { toCsv } from './csv';
 
 export const finalScore = (s: Submission) => s.instructor_score ?? s.validation_score;
 
-/** Best final score per (student, lesson). */
-export function bestByStudentLesson(subs: Submission[]): Map<string, Submission> {
+/** Who "owns" a submission for grading: its group, or the student for legacy individual work. */
+export const ownerOf = (s: Pick<Submission, 'group_id' | 'student_id'>) => (s.group_id ? `g:${s.group_id}` : `u:${s.student_id}`);
+/** The owner key a student's grades come from. */
+export const ownerForStudent = (p: Pick<Profile, 'group_id' | 'id'>) => (p.group_id ? `g:${p.group_id}` : `u:${p.id}`);
+
+/** Best final score per (owner, lesson). Key: `${owner}:${lessonId}`. */
+export function bestByOwnerLesson(subs: Submission[]): Map<string, Submission> {
   const m = new Map<string, Submission>();
   for (const s of subs) {
-    const k = `${s.student_id}:${s.lesson_id}`;
+    const k = `${ownerOf(s)}:${s.lesson_id}`;
     const cur = m.get(k);
     if (!cur || finalScore(s) > finalScore(cur)) m.set(k, s);
   }
   return m;
 }
 
-export function gradesCsv(students: Profile[], lessons: Lesson[], subs: Submission[]): string {
-  const best = bestByStudentLesson(subs);
-  const header = ['Student', 'Section', ...lessons.map((l) => l.title), 'Completed', 'Average'];
+/** One row per student (class-record friendly); scores come from the student's group. */
+export function gradesCsv(students: Profile[], lessons: Lesson[], subs: Submission[], groups: Group[]): string {
+  const best = bestByOwnerLesson(subs);
+  const gname = new Map(groups.map((g) => [g.id, g.name]));
+  const header = ['Student', 'Section', 'Group', ...lessons.map((l) => l.title), 'Completed', 'Average'];
   const rows = students.map((st) => {
-    const scores = lessons.map((l) => best.get(`${st.id}:${l.id}`));
+    const owner = ownerForStudent(st);
+    const scores = lessons.map((l) => best.get(`${owner}:${l.id}`));
     const done = scores.filter(Boolean) as Submission[];
     const avg = done.length ? Math.round(done.reduce((a, s) => a + finalScore(s), 0) / lessons.length) : 0;
-    return [st.full_name, st.section ?? '', ...scores.map((s) => (s ? finalScore(s) : '')), `${done.length}/${lessons.length}`, avg];
+    return [st.full_name, st.section ?? '', st.group_id ? (gname.get(st.group_id) ?? '') : '(no group)', ...scores.map((s) => (s ? finalScore(s) : '')), `${done.length}/${lessons.length}`, avg];
   });
   return toCsv([header, ...rows]);
 }
 
-export function submissionsCsv(students: Profile[], lessons: Lesson[], subs: Submission[]): string {
-  const name = new Map(students.map((s) => [s.id, s]));
+export function submissionsCsv(profiles: Profile[], lessons: Lesson[], subs: Submission[], groups: Group[]): string {
+  const person = new Map(profiles.map((s) => [s.id, s]));
   const lt = new Map(lessons.map((l) => [l.id, l.title]));
-  const header = ['Submitted At', 'Student', 'Section', 'Lesson', 'Status', 'Auto Score', 'Static Score', 'Trace Score', 'Instructor Score', 'Final Score', 'Errors', 'Warnings', 'Trace Frames', 'Feedback'];
+  const gname = new Map(groups.map((g) => [g.id, g.name]));
+  const header = ['Submitted At', 'Group', 'Submitted By', 'Section', 'Lesson', 'Status', 'Auto Score', 'Static Score', 'Trace Score', 'Instructor Score', 'Final Score', 'Errors', 'Warnings', 'Trace Frames', 'Feedback'];
   return toCsv([
     header,
     ...subs.map((s) => [
       s.submitted_at,
-      name.get(s.student_id)?.full_name ?? s.student_id,
-      name.get(s.student_id)?.section ?? '',
+      s.group_id ? (gname.get(s.group_id) ?? '(deleted group)') : '(individual)',
+      person.get(s.student_id)?.full_name ?? s.student_id,
+      person.get(s.student_id)?.section ?? '',
       lt.get(s.lesson_id) ?? s.lesson_id,
       s.status,
       s.validation_score,
@@ -56,30 +66,31 @@ export interface BugStat {
   label: string;
   kind: 'static' | 'trace';
   occurrences: number;
-  students: number;
+  /** number of groups (or ungrouped students) affected */
+  teams: number;
   example: string;
 }
 
-/** Aggregates the most common static findings + trace issues across each student's latest submission per lesson. */
+/** Most common static findings + trace issues across each group's latest submission per lab. */
 export function commonBugs(subs: Submission[]): BugStat[] {
   const latest = new Map<string, Submission>();
   for (const s of subs) {
-    const k = `${s.student_id}:${s.lesson_id}`;
+    const k = `${ownerOf(s)}:${s.lesson_id}`;
     const cur = latest.get(k);
     if (!cur || s.submitted_at > cur.submitted_at) latest.set(k, s);
   }
-  const agg = new Map<string, BugStat & { studentSet: Set<string> }>();
-  const bump = (key: string, label: string, kind: 'static' | 'trace', student: string, example: string) => {
-    const cur = agg.get(key) ?? { key, label, kind, occurrences: 0, students: 0, example, studentSet: new Set<string>() };
+  const agg = new Map<string, BugStat & { teamSet: Set<string> }>();
+  const bump = (key: string, label: string, kind: 'static' | 'trace', team: string, example: string) => {
+    const cur = agg.get(key) ?? { key, label, kind, occurrences: 0, teams: 0, example, teamSet: new Set<string>() };
     cur.occurrences++;
-    cur.studentSet.add(student);
+    cur.teamSet.add(team);
     agg.set(key, cur);
   };
   for (const s of latest.values()) {
-    for (const f of s.static_audit_json.findings) if (f.severity !== 'info') bump(`static:${f.rule}`, f.rule, 'static', s.student_id, f.message);
-    for (const i of s.trace_report_json.issues) bump(`trace:${i.kind}`, i.kind, 'trace', s.student_id, i.message);
+    for (const f of s.static_audit_json.findings) if (f.severity !== 'info') bump(`static:${f.rule}`, f.rule, 'static', ownerOf(s), f.message);
+    for (const i of s.trace_report_json.issues) bump(`trace:${i.kind}`, i.kind, 'trace', ownerOf(s), i.message);
   }
   return [...agg.values()]
-    .map(({ studentSet, ...b }) => ({ ...b, students: studentSet.size }))
-    .sort((a, b) => b.students - a.students || b.occurrences - a.occurrences);
+    .map(({ teamSet, ...b }) => ({ ...b, teams: teamSet.size }))
+    .sort((a, b) => b.teams - a.teams || b.occurrences - a.occurrences);
 }

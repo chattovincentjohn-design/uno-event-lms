@@ -9,8 +9,8 @@ import { Empty, ScoreBadge, StatusPill, relTime } from '../../components/ui';
 
 export default function SubmissionsReview() {
   const [data, , reload] = useAsync(async () => {
-    const [profiles, lessons, subs] = await Promise.all([store.listProfiles(), store.listLessons(), store.listSubmissions()]);
-    return { profiles, lessons, subs };
+    const [profiles, lessons, subs, groups] = await Promise.all([store.listProfiles(), store.listLessons(), store.listSubmissions(), store.listGroups()]);
+    return { profiles, lessons, subs, groups };
   }, []);
   useEffect(() => store.subscribeSubmissions(reload), [reload]);
   const [lesson, setLesson] = useState('ALL');
@@ -21,12 +21,13 @@ export default function SubmissionsReview() {
   const rows = useMemo(() => {
     if (!data) return [];
     const p = new Map(data.profiles.map((x) => [x.id, x]));
+    const gname = new Map(data.groups.map((g) => [g.id, g.name]));
     return data.subs.filter((s) => {
       const st = p.get(s.student_id);
       return (
         (lesson === 'ALL' || s.lesson_id === lesson) &&
         (status === 'ALL' || s.status === status) &&
-        (!q || `${st?.full_name} ${st?.section}`.toLowerCase().includes(q.toLowerCase()))
+        (!q || `${st?.full_name} ${st?.section} ${s.group_id ? (gname.get(s.group_id) ?? '') : ''}`.toLowerCase().includes(q.toLowerCase()))
       );
     });
   }, [data, lesson, status, q]);
@@ -34,12 +35,13 @@ export default function SubmissionsReview() {
   if (!data) return <div className="text-slate-400">Loading…</div>;
   const prof = new Map(data.profiles.map((x) => [x.id, x]));
   const lt = new Map(data.lessons.map((l) => [l.id, l]));
+  const grp = new Map(data.groups.map((g) => [g.id, g]));
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-2xl font-semibold text-slate-100">Submissions</h1>
-        <input className="input w-48" placeholder="Search student / section" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input w-48" placeholder="Search group / student / section" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input w-auto" value={lesson} onChange={(e) => setLesson(e.target.value)} aria-label="Lesson">
           <option value="ALL">All labs</option>
           {data.lessons.map((l) => (
@@ -54,7 +56,7 @@ export default function SubmissionsReview() {
           <option value="graded">Graded</option>
           <option value="returned">Returned</option>
         </select>
-        <button className="btn-ghost" onClick={() => downloadText('submissions_filtered.csv', submissionsCsv(data.profiles, data.lessons, rows))}>
+        <button className="btn-ghost" onClick={() => downloadText('submissions_filtered.csv', submissionsCsv(data.profiles, data.lessons, rows, data.groups))}>
           ⬇ CSV ({rows.length})
         </button>
       </div>
@@ -65,7 +67,7 @@ export default function SubmissionsReview() {
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-slate-400">
               <tr className="border-b border-slate-800">
-                <th className="px-3 py-2">Student</th>
+                <th className="px-3 py-2">Group · submitted by</th>
                 <th className="px-3">Lab</th>
                 <th className="px-3">Submitted</th>
                 <th className="px-3">Status</th>
@@ -81,8 +83,11 @@ export default function SubmissionsReview() {
                 return (
                   <tr key={s.id} className="cursor-pointer border-t border-slate-800/70 hover:bg-slate-800/40" onClick={() => setReview(s)}>
                     <td className="px-3 py-2">
-                      <div className="text-slate-200">{prof.get(s.student_id)?.full_name}</div>
-                      <div className="text-[11px] text-slate-500">{prof.get(s.student_id)?.section}</div>
+                      <div className="text-slate-200">{s.group_id ? (grp.get(s.group_id)?.name ?? '(deleted group)') : `${prof.get(s.student_id)?.full_name ?? '?'} (individual)`}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {s.group_id ? `by ${prof.get(s.student_id)?.full_name ?? '?'} · ` : ''}
+                        {prof.get(s.student_id)?.section}
+                      </div>
                     </td>
                     <td className="px-3 text-slate-300">{lt.get(s.lesson_id)?.title.split(' · ')[0]}</td>
                     <td className="px-3 text-xs text-slate-400">{relTime(s.submitted_at)}</td>
@@ -106,7 +111,7 @@ export default function SubmissionsReview() {
           </table>
         </div>
       )}
-      <ReviewModal sub={review} lesson={review ? lt.get(review.lesson_id) : undefined} student={review ? prof.get(review.student_id) : undefined} onClose={() => setReview(null)} onSaved={reload} />
+      <ReviewModal sub={review} lesson={review ? lt.get(review.lesson_id) : undefined} student={review ? prof.get(review.student_id) : undefined} group={review?.group_id ? grp.get(review.group_id) : undefined} onClose={() => setReview(null)} onSaved={reload} />
     </div>
   );
 }

@@ -9,6 +9,7 @@ export default function Layout() {
     profile?.role === 'instructor'
       ? [
           ['/instructor', 'Dashboard'],
+          ['/instructor/groups', 'Groups'],
           ['/instructor/submissions', 'Submissions'],
           ['/instructor/telemetry', 'Live Telemetry'],
           ['/instructor/curriculum', 'Curriculum'],
@@ -16,7 +17,7 @@ export default function Layout() {
         ]
       : [
           ['/student', 'Modules'],
-          ['/student/submissions', 'My Submissions'],
+          ['/student/submissions', 'Group Submissions'],
           ['/setup', 'Setup & CH340'],
         ];
   return (

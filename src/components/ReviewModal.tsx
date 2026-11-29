@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Lesson, Profile, Submission } from '../types/db';
+import type { Group, Lesson, Profile, Submission } from '../types/db';
 import { store } from '../lib/store';
 import { validateSubmission } from '../lib/traceValidator';
 import { downloadText } from '../lib/csv';
@@ -9,7 +9,7 @@ import TimingPlot from './TimingPlot';
 import ValidationReport from './ValidationReport';
 import { Modal, StatusPill, relTime } from './ui';
 
-export default function ReviewModal({ sub, lesson, student, onClose, onSaved }: { sub: Submission | null; lesson?: Lesson; student?: Profile; onClose: () => void; onSaved: () => void }) {
+export default function ReviewModal({ sub, lesson, student, group, onClose, onSaved }: { sub: Submission | null; lesson?: Lesson; student?: Profile; group?: Group; onClose: () => void; onSaved: () => void }) {
   const [score, setScore] = useState<string>('');
   const [feedback, setFeedback] = useState('');
   const [tab, setTab] = useState<'report' | 'code' | 'trace'>('report');
@@ -39,10 +39,12 @@ export default function ReviewModal({ sub, lesson, student, onClose, onSaved }: 
   const shown = rerun ?? { audit: sub.static_audit_json, trace: sub.trace_report_json, score: sub.validation_score };
 
   return (
-    <Modal open onClose={onClose} title={`${student?.full_name ?? 'Student'} · ${lesson?.title ?? 'Lesson'}`} wide>
+    <Modal open onClose={onClose} title={`${group?.name ?? student?.full_name ?? 'Student'} · ${lesson?.title ?? 'Lesson'}`} wide>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm text-slate-400">
         <StatusPill status={sub.status} />
-        <span>{student?.section}</span>
+        <span>{group?.section ?? student?.section}</span>
+        <span>submitted by {student?.full_name ?? 'unknown'}</span>
+        {group && <span className="chip bg-uno-500/15 text-uno-300">grade applies to every member of {group.name}</span>}
         <span>submitted {relTime(sub.submitted_at)}</span>
         <span>{sub.event_trace_json.length} frames</span>
         <button className="btn-ghost ml-auto px-2 py-1 text-xs" onClick={() => downloadText(`${student?.full_name ?? 'student'}_${lesson?.simulator_firmware ?? 'lab'}.ino`, sub.sketch_code, 'text/plain')}>

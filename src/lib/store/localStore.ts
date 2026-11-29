@@ -1,6 +1,6 @@
-import type { EventLog, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 import { SEED } from '../../data/sketches';
-import { demoProfiles, demoSubmissions } from './demoSeed';
+import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
 import type { DataStore, SignUpInput } from './types';
 
 /**
@@ -8,7 +8,7 @@ import type { DataStore, SignUpInput } from './types';
  *  - persistence: localStorage
  *  - "realtime": BroadcastChannel, so an instructor tab sees student telemetry from other tabs live
  */
-const KEY = 'uno-event-lms:v1';
+const KEY = 'uno-event-lms:v2'; // v2: lab groups
 // Per-tab session (sessionStorage) so one browser can run an instructor tab and a student tab side by side.
 const SESSION_KEY = 'uno-event-lms:session';
 const session = {
@@ -32,6 +32,7 @@ const MAX_LOGS = 4000;
 
 interface DB {
   profiles: Profile[];
+  groups: Group[];
   modules: Module[];
   lessons: Lesson[];
   submissions: Submission[];
@@ -47,12 +48,13 @@ const uid = () =>
 
 function seed(): DB {
   const profiles = demoProfiles();
-  const students = profiles.filter((p) => p.role === 'student');
+  const groups = demoGroups();
   return {
     profiles,
+    groups,
     modules: SEED.modules,
     lessons: SEED.lessons,
-    submissions: demoSubmissions(SEED.lessons, students),
+    submissions: demoSubmissions(SEED.lessons, profiles, groups),
     event_logs: [],
   };
 }
@@ -83,7 +85,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length) return parsed;
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return parsed;
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -123,7 +125,7 @@ export class LocalStore implements DataStore {
     return p;
   }
   async signUp(input: SignUpInput) {
-    const p: Profile = { id: uid(), full_name: input.full_name, section: input.section || null, role: 'student', created_at: new Date().toISOString() };
+    const p: Profile = { id: uid(), full_name: input.full_name, section: input.section || null, role: 'student', group_id: null, created_at: new Date().toISOString() };
     this.db.profiles.push(p);
     this.persist();
     return this.signIn(p.id);
@@ -151,6 +153,35 @@ export class LocalStore implements DataStore {
 
   async listProfiles() {
     return [...this.db.profiles];
+  }
+  private me() {
+    const id = session.get();
+    return this.db.profiles.find((p) => p.id === id) ?? null;
+  }
+  async listGroups() {
+    const me = this.me();
+    const all = [...this.db.groups].sort((a, b) => (a.section ?? '').localeCompare(b.section ?? '') || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return me?.role === 'instructor' ? all : all.filter((g) => g.id === me?.group_id);
+  }
+  async upsertGroup(g: Group) {
+    if (!g.name.trim()) throw new Error('Group name is required.');
+    const next = { ...g, id: g.id || uid(), created_at: g.created_at || new Date().toISOString() };
+    this.db.groups = [...this.db.groups.filter((x) => x.id !== next.id), next];
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+    return next;
+  }
+  async deleteGroup(id: string) {
+    this.db.groups = this.db.groups.filter((g) => g.id !== id);
+    this.db.profiles = this.db.profiles.map((p) => (p.group_id === id ? { ...p, group_id: null } : p));
+    this.db.submissions = this.db.submissions.map((s) => (s.group_id === id ? { ...s, group_id: null } : s));
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async setStudentGroup(studentId: string, groupId: string | null) {
+    this.db.profiles = this.db.profiles.map((p) => (p.id === studentId ? { ...p, group_id: groupId } : p));
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
   }
   async listModules() {
     return [...this.db.modules].sort((a, b) => a.order_index - b.order_index);
@@ -187,13 +218,21 @@ export class LocalStore implements DataStore {
     this.broadcast({ type: 'curriculum' });
   }
 
-  async listSubmissions(filter?: { student_id?: string; lesson_id?: string }) {
+  async listSubmissions(filter?: { student_id?: string; lesson_id?: string; group_id?: string }) {
     return this.db.submissions
-      .filter((s) => (!filter?.student_id || s.student_id === filter.student_id) && (!filter?.lesson_id || s.lesson_id === filter.lesson_id))
+      .filter(
+        (s) =>
+          (!filter?.student_id || s.student_id === filter.student_id) &&
+          (!filter?.group_id || s.group_id === filter.group_id) &&
+          (!filter?.lesson_id || s.lesson_id === filter.lesson_id),
+      )
       .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
   }
   async createSubmission(s: NewSubmission) {
-    const row: Submission = { ...s, id: uid(), instructor_score: null, instructor_feedback: null, graded_at: null };
+    // Mirror the server rule: a student submits for the group they belong to.
+    const author = this.db.profiles.find((p) => p.id === s.student_id);
+    if (author?.role === 'student' && !author.group_id) throw new Error('You are not in a lab group yet. Ask your instructor to add you to one.');
+    const row: Submission = { ...s, group_id: author?.role === 'student' ? author.group_id : s.group_id, id: uid(), instructor_score: null, instructor_feedback: null, graded_at: null };
     this.db.submissions.push(row);
     this.persist();
     this.subSubs.forEach((cb) => cb());

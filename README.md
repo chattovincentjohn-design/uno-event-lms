@@ -20,6 +20,9 @@ With no Supabase keys the app runs in **local demo mode**: localStorage for data
 5. After editing `src/data/curriculum.ts` or any `firmware/**/*.ino`, `npm run seed:sql` regenerates `supabase/seed.sql` for SQL-editor seeding.
 6. In Supabase **Authentication → URL Configuration**, set **Site URL** to your deployed URL so confirmation emails link back to the app. For a classroom, you can turn off **Confirm email** under Authentication → Providers → Email.
 
+## Lab groups
+All labs are group work. Instructors create groups and assign students under **Groups**. Any member can submit for the group; every member sees the group's submissions and feedback; the grade counts for every member (the Grades CSV has one row per student with their group). Students cannot change groups; the database enforces this, and a student without a group cannot submit.
+
 ## Scripts
 | Command | What it does |
 |---|---|

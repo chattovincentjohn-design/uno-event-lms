@@ -1,4 +1,4 @@
-import type { EventLog, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 
 export interface SignUpInput {
   email: string;
@@ -24,8 +24,15 @@ export interface DataStore {
   /** Sets a new password for the session created by the reset link. */
   completePasswordReset(newPassword: string): Promise<void>;
   onAuthChange(cb: (p: Profile | null) => void): () => void;
-  // ---- people ----
+  // ---- people & groups ----
   listProfiles(): Promise<Profile[]>;
+  /** Instructors see every group; students see only their own. */
+  listGroups(): Promise<Group[]>;
+  upsertGroup(g: Group): Promise<Group>;
+  /** Members become unassigned; the group's submissions are kept. */
+  deleteGroup(id: string): Promise<void>;
+  /** Instructor only: move a student into a group (or null = unassigned). */
+  setStudentGroup(studentId: string, groupId: string | null): Promise<void>;
   // ---- curriculum ----
   listModules(): Promise<Module[]>;
   listLessons(): Promise<Lesson[]>;
@@ -34,7 +41,7 @@ export interface DataStore {
   upsertLesson(l: Lesson): Promise<Lesson>;
   deleteLesson(id: string): Promise<void>;
   // ---- submissions ----
-  listSubmissions(filter?: { student_id?: string; lesson_id?: string }): Promise<Submission[]>;
+  listSubmissions(filter?: { student_id?: string; lesson_id?: string; group_id?: string }): Promise<Submission[]>;
   createSubmission(s: NewSubmission): Promise<Submission>;
   gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }): Promise<Submission>;
   // ---- telemetry ----

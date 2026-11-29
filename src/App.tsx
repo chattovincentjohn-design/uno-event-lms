@@ -9,6 +9,7 @@ import InstructorDashboard from './pages/instructor/InstructorDashboard';
 import SubmissionsReview from './pages/instructor/SubmissionsReview';
 import TelemetryMonitor from './pages/instructor/TelemetryMonitor';
 import CurriculumManager from './pages/instructor/CurriculumManager';
+import GroupsManager from './pages/instructor/GroupsManager';
 import SetupGuide from './pages/SetupGuide';
 import AccountPage from './pages/AccountPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/instructor/submissions" element={<Guard role="instructor"><SubmissionsReview /></Guard>} />
         <Route path="/instructor/telemetry" element={<Guard role="instructor"><TelemetryMonitor /></Guard>} />
         <Route path="/instructor/curriculum" element={<Guard role="instructor"><CurriculumManager /></Guard>} />
+        <Route path="/instructor/groups" element={<Guard role="instructor"><GroupsManager /></Guard>} />
         <Route path="/setup" element={<Guard><SetupGuide /></Guard>} />
         <Route path="/account" element={<Guard><AccountPage /></Guard>} />
       </Route>

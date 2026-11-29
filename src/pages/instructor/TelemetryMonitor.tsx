@@ -21,8 +21,8 @@ const ONLINE_MS = 15000;
 
 export default function TelemetryMonitor() {
   const [meta] = useAsync(async () => {
-    const [profiles, lessons] = await Promise.all([store.listProfiles(), store.listLessons()]);
-    return { profiles, lessons };
+    const [profiles, lessons, groups] = await Promise.all([store.listProfiles(), store.listLessons(), store.listGroups()]);
+    return { profiles, lessons, groups };
   }, []);
   const [logs, setLogs] = useState<EventLog[]>([]);
   const [paused, setPaused] = useState(false);
@@ -65,6 +65,11 @@ export default function TelemetryMonitor() {
   if (!meta) return <div className="text-slate-400">Loading…</div>;
   const name = new Map(meta.profiles.map((p) => [p.id, p]));
   const lt = new Map(meta.lessons.map((l) => [l.id, l.title]));
+  const gname = new Map(meta.groups.map((g) => [g.id, g.name]));
+  const groupOf = (studentId: string) => {
+    const gid = name.get(studentId)?.group_id;
+    return gid ? (gname.get(gid) ?? '') : 'no group';
+  };
   const now = Date.now();
   const feed = logs.filter((l) => lessonFilter === 'ALL' || l.lesson_id === lessonFilter).slice(-60).reverse();
 
@@ -103,7 +108,7 @@ export default function TelemetryMonitor() {
                 <div className="flex items-center gap-2">
                   <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-slate-600'}`} />
                   <span className="font-medium text-slate-100">{name.get(s.student_id)?.full_name ?? 'Unknown'}</span>
-                  <span className="text-xs text-slate-500">{name.get(s.student_id)?.section}</span>
+                  <span className="truncate text-xs text-slate-500">{groupOf(s.student_id)}</span>
                   <span className={`chip ml-auto ${s.source === 'web_serial' ? 'bg-sky-500/15 text-sky-300' : 'bg-violet-500/15 text-violet-300'}`}>{s.source === 'web_serial' ? 'Real Uno' : 'Simulator'}</span>
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-400">{lt.get(s.lesson_id)}</div>
@@ -136,7 +141,8 @@ export default function TelemetryMonitor() {
           {feed.map((l) => (
             <div key={l.id} className="flex gap-3 border-t border-slate-800/50 py-0.5">
               <span className="w-20 shrink-0 text-slate-500">{new Date(l.occurred_at).toLocaleTimeString()}</span>
-              <span className="w-36 shrink-0 truncate text-slate-300">{name.get(l.student_id)?.full_name}</span>
+              <span className="w-36 shrink-0 truncate text-slate-300" title={groupOf(l.student_id)}>{name.get(l.student_id)?.full_name}</span>
+              <span className="w-40 shrink-0 truncate text-slate-500">{groupOf(l.student_id)}</span>
               <span className="w-8 shrink-0 text-sky-400">{pinLabel(l.payload_json.pin)}</span>
               <span className={l.event_name.startsWith('SIM_') ? 'text-amber-300' : l.event_name === 'STATE_CHANGED' ? 'text-fuchsia-300' : 'text-uno-300'}>{l.event_name}</span>
               <span className="truncate text-slate-400">

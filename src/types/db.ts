@@ -19,6 +19,15 @@ export interface Profile {
   full_name: string;
   role: Role;
   section: string | null;
+  /** Lab group (all labs are group work). Assigned by the instructor. */
+  group_id: string | null;
+  created_at: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  section: string | null;
   created_at: string;
 }
 
@@ -170,7 +179,10 @@ export interface TraceReport {
 export interface Submission {
   id: string;
   lesson_id: string;
+  /** member who submitted */
   student_id: string;
+  /** group that owns the submission (null only for legacy individual submissions) */
+  group_id: string | null;
   sketch_code: string;
   event_trace_json: EventFrame[];
   static_audit_json: StaticAudit;

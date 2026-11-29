@@ -244,3 +244,76 @@ revoke execute on function public.handle_new_user() from public, anon, authentic
 update public.profiles p set role = 'instructor'
 from auth.users u
 where u.id = p.id and lower(u.email) in (select email from public.instructor_emails);
+
+-- ================================================================== lab groups (all labs are group work)
+create table if not exists public.groups (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null check (length(btrim(name)) > 0),
+  section     text,
+  created_at  timestamptz not null default now()
+);
+alter table public.profiles    add column if not exists group_id uuid references public.groups (id) on delete set null;
+alter table public.submissions add column if not exists group_id uuid references public.groups (id) on delete set null;
+create index if not exists profiles_group_idx on public.profiles (group_id);
+create index if not exists submissions_group_idx on public.submissions (group_id, lesson_id, submitted_at desc);
+
+-- The caller's group (security definer so RLS policies on profiles can use it without recursion).
+create or replace function public.my_group_id() returns uuid
+language sql stable security definer set search_path = public as $$
+  select group_id from public.profiles where id = auth.uid();
+$$;
+revoke execute on function public.my_group_id() from public, anon;
+grant execute on function public.my_group_id() to authenticated;
+
+-- groups: instructors manage all; students read only their own group
+alter table public.groups enable row level security;
+revoke all on public.groups from anon;
+drop policy if exists groups_select on public.groups;
+create policy groups_select on public.groups for select to authenticated
+  using (public.is_instructor() or id = public.my_group_id());
+drop policy if exists groups_write on public.groups;
+create policy groups_write on public.groups for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+-- profiles: students also see their groupmates; only instructors may change group_id
+drop policy if exists profiles_select on public.profiles;
+create policy profiles_select on public.profiles for select to authenticated
+  using (id = auth.uid() or public.is_instructor() or (group_id is not null and group_id = public.my_group_id()));
+grant update (group_id) on public.profiles to authenticated;
+
+create or replace function public.guard_profile_group() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.group_id is distinct from old.group_id and not public.is_instructor() then
+    raise exception 'Only instructors can change lab groups' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+revoke execute on function public.guard_profile_group() from public, anon, authenticated;
+drop trigger if exists profiles_guard_group on public.profiles;
+create trigger profiles_guard_group before update of group_id on public.profiles
+  for each row execute function public.guard_profile_group();
+
+-- submissions: owned by the submitter's group; every member can read them
+create or replace function public.guard_submission_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_instructor() then
+    new.student_id := auth.uid();
+    new.group_id := public.my_group_id();
+    if new.group_id is null then
+      raise exception 'You are not in a lab group yet. Ask your instructor to add you to one.' using errcode = '42501';
+    end if;
+    new.instructor_score := null;
+    new.instructor_feedback := null;
+    new.graded_at := null;
+    new.status := 'auto_graded';
+    new.submitted_at := now();
+  end if;
+  return new;
+end $$;
+revoke execute on function public.guard_submission_insert() from public, anon, authenticated;
+
+drop policy if exists submissions_select on public.submissions;
+create policy submissions_select on public.submissions for select to authenticated
+  using (student_id = auth.uid() or public.is_instructor() or (group_id is not null and group_id = public.my_group_id()));

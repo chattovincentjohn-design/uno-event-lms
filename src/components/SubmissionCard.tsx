@@ -5,14 +5,17 @@ import CodeView from './CodeView';
 import ValidationReport from './ValidationReport';
 import { ScoreBadge, StatusPill, relTime } from './ui';
 
-export default function SubmissionCard({ s, title }: { s: Submission; title?: string }) {
+export default function SubmissionCard({ s, title, submittedBy }: { s: Submission; title?: string; submittedBy?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="card p-3">
       <div className="flex flex-wrap items-center gap-3">
         {title && <span className="font-medium text-slate-100">{title}</span>}
         <StatusPill status={s.status} />
-        <span className="text-xs text-slate-500">{relTime(s.submitted_at)}</span>
+        <span className="text-xs text-slate-500">
+          {relTime(s.submitted_at)}
+          {submittedBy ? ` · by ${submittedBy}` : ''}
+        </span>
         <span className="text-xs text-slate-400">
           auto <ScoreBadge score={s.validation_score} /> {s.instructor_score !== null && <>· instructor <ScoreBadge score={s.instructor_score} /></>} · final <ScoreBadge score={finalScore(s)} />
         </span>

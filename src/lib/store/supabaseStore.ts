@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EventLog, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
 import type { DataStore, SignUpInput } from './types';
 
 /**
@@ -111,6 +111,21 @@ export class SupabaseStore implements DataStore {
   listProfiles() {
     return this.rows<Profile[]>(this.sb.from('profiles').select('*').order('full_name'));
   }
+  listGroups() {
+    // RLS: instructors see all groups, students only their own.
+    return this.rows<Group[]>(this.sb.from('groups').select('*').order('section').order('name'));
+  }
+  upsertGroup(g: Group) {
+    if (!g.name.trim()) throw new Error('Group name is required.');
+    const row = { name: g.name.trim(), section: g.section || null, ...(g.id ? { id: g.id } : {}) };
+    return this.rows<Group>(this.sb.from('groups').upsert(row).select().single());
+  }
+  async deleteGroup(id: string) {
+    await this.rows(this.sb.from('groups').delete().eq('id', id));
+  }
+  async setStudentGroup(studentId: string, groupId: string | null) {
+    await this.rows(this.sb.from('profiles').update({ group_id: groupId }).eq('id', studentId).select('id').single());
+  }
   listModules() {
     return this.rows<Module[]>(this.sb.from('modules').select('*').order('order_index'));
   }
@@ -132,14 +147,21 @@ export class SupabaseStore implements DataStore {
     await this.rows(this.sb.from('lessons').delete().eq('id', id));
   }
 
-  listSubmissions(filter?: { student_id?: string; lesson_id?: string }) {
+  listSubmissions(filter?: { student_id?: string; lesson_id?: string; group_id?: string }) {
     let q = this.sb.from('submissions').select('*').order('submitted_at', { ascending: false });
     if (filter?.student_id) q = q.eq('student_id', filter.student_id);
+    if (filter?.group_id) q = q.eq('group_id', filter.group_id);
     if (filter?.lesson_id) q = q.eq('lesson_id', filter.lesson_id);
     return this.rows<Submission[]>(q);
   }
-  createSubmission(s: NewSubmission) {
-    return this.rows<Submission>(this.sb.from('submissions').insert(s).select().single());
+  async createSubmission(s: NewSubmission) {
+    // group_id is (re)set server-side from the submitter's profile by the guard trigger.
+    const { data, error } = await this.sb.from('submissions').insert(s).select().single();
+    if (error) {
+      if (/not in a lab group/i.test(error.message)) throw new Error('You are not in a lab group yet. Ask your instructor to add you to one.');
+      throw error;
+    }
+    return data as Submission;
   }
   gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }) {
     return this.rows<Submission>(

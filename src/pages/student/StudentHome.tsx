@@ -2,19 +2,23 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useAsync } from '../../hooks/useAsync';
 import { store } from '../../lib/store';
-import { bestByStudentLesson, finalScore } from '../../lib/grading';
+import { bestByOwnerLesson, finalScore, ownerForStudent } from '../../lib/grading';
+import { loadTeam, loadTeamSubmissions } from '../../lib/team';
+import TeamCard from '../../components/TeamCard';
 import { KIT_PROJECT_TITLES } from '../../data/curriculum';
 import { ScoreBadge, StatusPill } from '../../components/ui';
 
 export default function StudentHome() {
   const { profile } = useAuth();
   const [data] = useAsync(async () => {
-    const [modules, lessons, subs] = await Promise.all([store.listModules(), store.listLessons(), store.listSubmissions({ student_id: profile!.id })]);
-    return { modules, lessons, subs };
+    const team = await loadTeam(profile!);
+    const [modules, lessons, subs] = await Promise.all([store.listModules(), store.listLessons(), loadTeamSubmissions(team)]);
+    return { modules, lessons, subs, team };
   }, [profile?.id]);
   if (!data) return <div className="text-slate-400">Loading curriculum…</div>;
-  const best = bestByStudentLesson(data.subs);
-  const done = data.lessons.filter((l) => best.has(`${profile!.id}:${l.id}`)).length;
+  const best = bestByOwnerLesson(data.subs);
+  const owner = ownerForStudent(data.team.me);
+  const done = data.lessons.filter((l) => best.has(`${owner}:${l.id}`)).length;
 
   return (
     <div className="space-y-6">
@@ -23,14 +27,17 @@ export default function StudentHome() {
           <h1 className="text-2xl font-semibold text-slate-100">Event-Driven Programming on the Arduino Uno</h1>
           <p className="text-sm text-slate-400">Refactor the 17 Starter Kit projects from blocking delay() code into responsive event loops, ISRs and FSMs.</p>
         </div>
+        <div className="flex flex-wrap gap-3">
+        <TeamCard team={data.team} />
         <div className="card min-w-60 px-4 py-3">
-          <div className="text-xs text-slate-400">Your progress</div>
+          <div className="text-xs text-slate-400">{data.team.group ? 'Group progress' : 'Your progress'}</div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
             <div className="h-full bg-uno-400" style={{ width: `${(done / Math.max(1, data.lessons.length)) * 100}%` }} />
           </div>
           <div className="mt-1 text-sm text-slate-200">
             {done} / {data.lessons.length} labs submitted
           </div>
+        </div>
         </div>
       </div>
 
@@ -46,7 +53,7 @@ export default function StudentHome() {
             <p className="mb-3 text-sm text-slate-400">{m.description}</p>
             <div className="grid gap-3 md:grid-cols-2">
               {ls.map((l) => {
-                const b = best.get(`${profile!.id}:${l.id}`);
+                const b = best.get(`${owner}:${l.id}`);
                 const attempts = data.subs.filter((s) => s.lesson_id === l.id).length;
                 return (
                   <Link key={l.id} to={`/lesson/${l.id}`} className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 transition hover:border-uno-500">

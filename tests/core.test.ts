@@ -115,3 +115,25 @@ describe('protocol', () => {
     expect(s.push('"ms":1}\r\n{"ev')).toEqual(['{"event":"A","ms":1}']);
   });
 });
+
+describe('group grading', () => {
+  it('every member of a group gets the group best score; ungrouped students get blanks', async () => {
+    const { gradesCsv, commonBugs } = await import('../src/lib/grading');
+    const lesson = lessons[0];
+    const base = { lesson_id: lesson.id, sketch_code: '', event_trace_json: [], static_audit_json: { score: 100, findings: [], isrs: [], volatileVars: [], stats: {} as never }, trace_report_json: { score: 100, checks: [], issues: [], stats: {} as never }, instructor_feedback: null, status: 'graded' as const, submitted_at: '2026-01-01', graded_at: null };
+    const subs = [
+      { ...base, id: 's1', student_id: 'a', group_id: 'g1', validation_score: 70, instructor_score: null },
+      { ...base, id: 's2', student_id: 'b', group_id: 'g1', validation_score: 60, instructor_score: 95 },
+    ];
+    const people = [
+      { id: 'a', full_name: 'Ann', role: 'student' as const, section: 'X', group_id: 'g1', created_at: '' },
+      { id: 'b', full_name: 'Ben', role: 'student' as const, section: 'X', group_id: 'g1', created_at: '' },
+      { id: 'c', full_name: 'Cy', role: 'student' as const, section: 'X', group_id: null, created_at: '' },
+    ];
+    const csv = gradesCsv(people, [lesson], subs, [{ id: 'g1', name: 'Team One', section: 'X', created_at: '' }]).split('\r\n');
+    expect(csv[1]).toBe('Ann,X,Team One,95,1/1,95');
+    expect(csv[2]).toBe('Ben,X,Team One,95,1/1,95');
+    expect(csv[3]).toBe('Cy,X,(no group),,0/1,0');
+    expect(commonBugs(subs)).toEqual([]);
+  });
+});
