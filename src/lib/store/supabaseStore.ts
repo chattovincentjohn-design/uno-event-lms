@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
-import type { ParsedGroup } from '../roster';
+import { sampleEmail, type ParsedGroup } from '../roster';
 import type { DataStore, SignUpInput } from './types';
 
 /**
@@ -125,11 +125,12 @@ export class SupabaseStore implements DataStore {
     await this.rows(this.sb.from('groups').delete().eq('id', id));
   }
   listRoster() {
-    return this.rows<RosterEntry[]>(this.sb.from('roster_entries').select('*').order('created_at'));
+    return this.rows<RosterEntry[]>(this.sb.from('roster_entries').select('*').order('position').order('created_at'));
   }
   async importRoster(section: string, groups: ParsedGroup[]) {
     const existing = await this.listGroups();
     const sec = section.trim() || null;
+    const used = new Set((await this.listRoster()).map((r) => r.email).filter(Boolean) as string[]);
     let groupsCreated = 0;
     let entriesAdded = 0;
     for (const g of groups) {
@@ -139,7 +140,20 @@ export class SupabaseStore implements DataStore {
         groupsCreated++;
       }
       if (g.members.length) {
-        await this.rows(this.sb.from('roster_entries').insert(g.members.map((m) => ({ group_id: group!.id, last_name: m.last_name, given_names: m.given_names, note: m.note }))));
+        const hasRep = (await this.rows<RosterEntry[]>(this.sb.from('roster_entries').select('id').eq('group_id', group.id).eq('is_representative', true))).length > 0;
+        await this.rows(
+          this.sb.from('roster_entries').insert(
+            g.members.map((m, i) => ({
+              group_id: group!.id,
+              last_name: m.last_name,
+              given_names: m.given_names,
+              note: m.note,
+              position: i + 1,
+              email: sampleEmail(m, used),
+              is_representative: !hasRep && i === 0, // first listed member represents the group
+            })),
+          ),
+        );
         entriesAdded += g.members.length;
       }
     }
@@ -160,6 +174,21 @@ export class SupabaseStore implements DataStore {
   }
   async deleteRosterEntry(entryId: string) {
     await this.rows(this.sb.from('roster_entries').delete().eq('id', entryId));
+  }
+  async setRosterEmail(entryId: string, email: string | null) {
+    const value = email?.trim().toLowerCase() || null;
+    const { error } = await this.sb.from('roster_entries').update({ email: value }).eq('id', entryId);
+    if (error) throw new Error(/roster_entries_email_uidx|duplicate/i.test(error.message) ? `${value} is already used by another class-list name.` : error.message);
+  }
+  async setRepresentative(groupId: string, entryId: string | null) {
+    await this.rows(this.sb.from('roster_entries').update({ is_representative: false }).eq('group_id', groupId).eq('is_representative', true));
+    if (entryId) await this.rows(this.sb.from('roster_entries').update({ is_representative: true }).eq('id', entryId).eq('group_id', groupId));
+  }
+  async myRepresentative() {
+    const { data, error } = await this.sb.rpc('my_group_representative');
+    if (error) throw error;
+    const rows = (data ?? []) as { display_name: string; student_id: string | null }[];
+    return rows[0] ?? null;
   }
   async linkRosterStudents() {
     const { data, error } = await this.sb.rpc('link_roster_students');
@@ -202,6 +231,7 @@ export class SupabaseStore implements DataStore {
     const { data, error } = await this.sb.from('submissions').insert(s).select().single();
     if (error) {
       if (/not in a lab group/i.test(error.message)) throw new Error('You are not in a lab group yet. Ask your instructor to add you to one.');
+      if (/representative/i.test(error.message)) throw new Error('Only your group representative can submit for the group.');
       throw error;
     }
     return data as Submission;

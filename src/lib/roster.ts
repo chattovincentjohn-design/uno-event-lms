@@ -121,3 +121,19 @@ export function findMatches<T extends RosterLike>(roster: T[], fullName: string)
 }
 
 export const displayName = (e: Pick<RosterLike, 'last_name' | 'given_names'>) => (e.given_names ? `${e.last_name}, ${e.given_names}` : e.last_name);
+
+export const DEFAULT_EMAIL_DOMAIN = 'jhcsc.edu.ph';
+
+/** Sample address "first.last@domain" (first given name + surname, Jr/III dropped, spaces/dots removed).
+ *  `used` collects addresses already taken so duplicates become first.last2@, first.last3@ … */
+export function sampleEmail(entry: { last_name: string; given_names: string }, used: Set<string>, domain = DEFAULT_EMAIL_DOMAIN): string {
+  const first = normalizeName(entry.given_names)[0] ?? '';
+  const last = surnameTokens(entry.last_name).join('');
+  const base = first ? `${first}.${last}` : last;
+  let email = `${base}@${domain}`;
+  for (let n = 2; used.has(email); n++) email = `${base}${n}@${domain}`;
+  used.add(email);
+  return email;
+}
+
+export const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());

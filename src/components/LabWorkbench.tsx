@@ -7,7 +7,7 @@ import { auditSketch } from '../lib/staticAudit';
 import { validateSubmission, type FullValidation } from '../lib/traceValidator';
 import { downloadText } from '../lib/csv';
 import { store } from '../lib/store';
-import type { Team } from '../lib/team';
+import { canSubmit, type Team } from '../lib/team';
 import KitBoard from './KitBoard';
 import SerialMonitor from './SerialMonitor';
 import StateVisualizer from './StateVisualizer';
@@ -241,10 +241,22 @@ export default function LabWorkbench({ lesson, profile, team, onSubmitted }: { l
             <button
               className="btn-primary"
               onClick={submit}
-              disabled={submitting || !team?.group}
-              title={team?.group ? `Submits for ${team.group.name}` : 'You must be in a lab group to submit'}
+              disabled={submitting || !team || !canSubmit(team)}
+              title={
+                !team?.group
+                  ? 'You must be in a lab group to submit'
+                  : !canSubmit(team)
+                    ? `Only your representative (${team.representative?.display_name}) can submit for the group`
+                    : `Submits for ${team.group.name}`
+              }
             >
-              {submitting ? 'Submitting…' : team?.group ? `Submit for ${team.group.name}` : 'Submit (join a group first)'}
+              {submitting
+                ? 'Submitting…'
+                : !team?.group
+                  ? 'Submit (join a group first)'
+                  : !canSubmit(team)
+                    ? `Submit (representative only: ${team.representative?.display_name.split(',')[0]})`
+                    : `Submit for ${team.group.name}`}
             </button>
           )}
           <span className="text-xs text-slate-500">

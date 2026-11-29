@@ -214,6 +214,12 @@ export interface RosterEntry {
   given_names: string;
   note: string | null;
   student_id: string | null;
+  /** editable; a student who signs up with this email is placed in the group (instructor-only) */
+  email: string | null;
+  /** order within the group as pasted */
+  position: number;
+  /** the group representative: the only member who can submit for the group */
+  is_representative: boolean;
   created_at: string;
 }
 

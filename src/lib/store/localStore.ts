@@ -1,5 +1,5 @@
 import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
-import { findMatches, type ParsedGroup } from '../roster';
+import { findMatches, sampleEmail, type ParsedGroup } from '../roster';
 import { SEED } from '../../data/sketches';
 import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
 import type { DataStore, SignUpInput } from './types';
@@ -90,7 +90,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], roster: parsed.roster ?? [] };
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -122,6 +122,7 @@ export class LocalStore implements DataStore {
     const id = session.get();
     return this.db.profiles.find((p) => p.id === id) ?? null;
   }
+  /** Local demo accounts have no email, so placement is by name only. */
   async signIn(id: string) {
     const p = this.db.profiles.find((x) => x.id === id);
     if (!p) throw new Error('Unknown demo user');
@@ -200,7 +201,7 @@ export class LocalStore implements DataStore {
   }
   async listRoster() {
     this.requireInstructor();
-    return [...this.db.roster];
+    return [...this.db.roster].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
   }
   async importRoster(section: string, groups: ParsedGroup[]) {
     this.requireInstructor();
@@ -214,10 +215,24 @@ export class LocalStore implements DataStore {
         this.db.groups.push(group);
         groupsCreated++;
       }
-      for (const m of g.members) {
-        this.db.roster.push({ id: uid(), group_id: group.id, last_name: m.last_name, given_names: m.given_names, note: m.note, student_id: null, created_at: new Date().toISOString() });
+      const gid = group.id;
+      const hasRep = this.db.roster.some((r) => r.group_id === gid && r.is_representative);
+      const used = new Set(this.db.roster.map((r) => r.email).filter(Boolean) as string[]);
+      g.members.forEach((m, i) => {
+        this.db.roster.push({
+          id: uid(),
+          group_id: gid,
+          last_name: m.last_name,
+          given_names: m.given_names,
+          note: m.note,
+          student_id: null,
+          email: sampleEmail(m, used),
+          position: i + 1,
+          is_representative: !hasRep && i === 0,
+          created_at: new Date().toISOString(),
+        });
         entriesAdded++;
-      }
+      });
     }
     const studentsLinked = this.db.profiles.filter((p) => this.claimRoster(p.id)).length;
     this.persist();
@@ -241,6 +256,25 @@ export class LocalStore implements DataStore {
     this.db.roster = this.db.roster.filter((r) => r.id !== entryId);
     this.persist();
     this.broadcast({ type: 'curriculum' });
+  }
+  async setRosterEmail(entryId: string, email: string | null) {
+    this.requireInstructor();
+    const value = email?.trim().toLowerCase() || null;
+    if (value && this.db.roster.some((r) => r.id !== entryId && r.email === value)) throw new Error(`${value} is already used by another class-list name.`);
+    this.db.roster = this.db.roster.map((r) => (r.id === entryId ? { ...r, email: value } : r));
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async setRepresentative(groupId: string, entryId: string | null) {
+    this.requireInstructor();
+    this.db.roster = this.db.roster.map((r) => (r.group_id === groupId ? { ...r, is_representative: r.id === entryId } : r));
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async myRepresentative() {
+    const me = this.me();
+    const r = this.db.roster.find((x) => x.group_id === me?.group_id && x.is_representative);
+    return r ? { display_name: r.given_names ? `${r.last_name}, ${r.given_names}` : r.last_name, student_id: r.student_id } : null;
   }
   async linkRosterStudents() {
     this.requireInstructor();
@@ -305,6 +339,8 @@ export class LocalStore implements DataStore {
     // Mirror the server rule: a student submits for the group they belong to.
     const author = this.db.profiles.find((p) => p.id === s.student_id);
     if (author?.role === 'student' && !author.group_id) throw new Error('You are not in a lab group yet. Ask your instructor to add you to one.');
+    const rep = this.db.roster.find((r) => r.group_id === author?.group_id && r.is_representative);
+    if (author?.role === 'student' && rep && rep.student_id !== author.id) throw new Error('Only your group representative can submit for the group.');
     const row: Submission = { ...s, group_id: author?.role === 'student' ? author.group_id : s.group_id, id: uid(), instructor_score: null, instructor_feedback: null, graded_at: null };
     this.db.submissions.push(row);
     this.persist();

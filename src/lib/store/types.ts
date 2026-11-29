@@ -42,6 +42,12 @@ export interface DataStore {
   /** Instructor only: link a class-list entry to a student account (puts the student in the entry's group), or unlink (null). */
   linkRosterEntry(entryId: string, studentId: string | null): Promise<void>;
   deleteRosterEntry(entryId: string): Promise<void>;
+  /** Instructor only: edit a class-list entry's email (lower-cased; null clears it). */
+  setRosterEmail(entryId: string, email: string | null): Promise<void>;
+  /** Instructor only: make this class-list entry its group's representative (null = clear the group's representative). */
+  setRepresentative(groupId: string, entryId: string | null): Promise<void>;
+  /** Any signed-in member: the representative of their own group, if one is set. */
+  myRepresentative(): Promise<{ display_name: string; student_id: string | null } | null>;
   /** Instructor only: re-run automatic matching for students without a group. Returns how many were placed. */
   linkRosterStudents(): Promise<number>;
   // ---- curriculum ----

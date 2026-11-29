@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAsync } from '../../hooks/useAsync';
 import { store } from '../../lib/store';
-import { displayName, nameMatches, parseRoster } from '../../lib/roster';
+import { displayName, isEmail, nameMatches, parseRoster } from '../../lib/roster';
+import { downloadText, toCsv } from '../../lib/csv';
 import type { Group, Profile, RosterEntry } from '../../types/db';
 import { Empty } from '../../components/ui';
 
@@ -32,6 +33,7 @@ export default function GroupsManager() {
   const [importOpen, setImportOpen] = useState(false);
   const [importSection, setImportSection] = useState('');
   const [importText, setImportText] = useState('');
+  const [editEmail, setEditEmail] = useState<{ id: string; value: string } | null>(null);
 
   const parsed = useMemo(() => (importText.trim() ? parseRoster(importText) : null), [importText]);
   const sections = useMemo(
@@ -50,7 +52,7 @@ export default function GroupsManager() {
   const studentById = new Map(data.students.map((s) => [s.id, s]));
   const linkedIds = new Set(data.roster.filter((r) => r.student_id).map((r) => r.student_id!));
   const members = (gid: string) => data.students.filter((s) => s.group_id === gid).sort((a, b) => a.full_name.localeCompare(b.full_name));
-  const rosterOf = (gid: string) => data.roster.filter((r) => r.group_id === gid);
+  const rosterOf = (gid: string) => data.roster.filter((r) => r.group_id === gid).sort((a, b) => a.position - b.position);
   const subCount = (gid: string) => data.subs.filter((s) => s.group_id === gid).length;
   const unassigned = data.students.filter((s) => !s.group_id && inSection(s.section));
   const sectionRoster = data.roster.filter((r) => groups.some((g) => g.id === r.group_id));
@@ -121,6 +123,33 @@ export default function GroupsManager() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-semibold text-slate-100">Lab groups</h1>
+        <button
+          className="btn-ghost"
+          disabled={sectionRoster.length === 0}
+          title="Class lists of the selected section with emails, representatives and sign-up status"
+          onClick={() =>
+            downloadText(
+              `class_list_${section === 'ALL' ? 'all_sections' : section.replace(/\s+/g, '_')}.csv`,
+              toCsv([
+                ['Section', 'Group', 'Representative', 'Surname', 'Given names', 'Email', 'Status', 'Account name'],
+                ...groups.flatMap((g) =>
+                  rosterOf(g.id).map((r) => [
+                    g.section ?? '',
+                    g.name,
+                    r.is_representative ? 'yes' : '',
+                    r.last_name,
+                    r.given_names,
+                    r.email ?? '',
+                    r.student_id ? 'signed up' : 'waiting',
+                    r.student_id ? (studentById.get(r.student_id)?.full_name ?? '') : '',
+                  ]),
+                ),
+              ]),
+            )
+          }
+        >
+          ⬇ Class list CSV
+        </button>
         <button className="btn-ghost" onClick={() => setImportOpen(!importOpen)}>
           {importOpen ? 'Close import' : '⬆ Import class list'}
         </button>
@@ -143,7 +172,8 @@ export default function GroupsManager() {
           <h2 className="font-semibold text-slate-100">Import a class list</h2>
           <p className="text-sm text-slate-400">
             Paste one section's groupings (Word, Sheets, chat). Each <b>Group N</b> heading starts a group; each line below it is <code>Surname, Given names</code>. Students are placed in their group automatically when they sign up with a matching name
-            (surname + at least one given name). Students never see the list.
+            (surname + at least one given name), or with the email on their class-list name. Each name gets a sample email (<code>first.last@jhcsc.edu.ph</code>) you can edit, and the first
+            name in each group becomes its representative (the only member who can submit). Students never see the list.
           </p>
           <div className="grid gap-3 md:grid-cols-[12rem_1fr]">
             <div>
@@ -301,7 +331,19 @@ export default function GroupsManager() {
                               <span className={acct ? 'text-emerald-400' : 'text-slate-600'} title={acct ? 'Has an account in this group' : 'No account linked yet'}>
                                 {acct ? '✓' : '○'}
                               </span>
+                              <button
+                                className={r.is_representative ? 'text-amber-300' : 'text-slate-700 hover:text-amber-300'}
+                                title={r.is_representative ? 'Group representative (only they can submit). Click to clear.' : 'Make group representative'}
+                                aria-label={r.is_representative ? `Clear ${displayName(r)} as representative` : `Make ${displayName(r)} the representative`}
+                                disabled={busy === `rep:${g.id}`}
+                                onClick={() =>
+                                  act(`rep:${g.id}`, () => store.setRepresentative(g.id, r.is_representative ? null : r.id), r.is_representative ? `${g.name} has no representative now: any member can submit.` : `${displayName(r)} is now the representative of ${g.name}.`)
+                                }
+                              >
+                                {r.is_representative ? '★' : '☆'}
+                              </button>
                               <span className={acct ? 'text-slate-200' : 'text-slate-400'}>{displayName(r)}</span>
+                              {r.is_representative && <span className="chip bg-amber-500/15 text-[10px] text-amber-300">rep</span>}
                               {r.note && <span className="text-amber-300">({r.note})</span>}
                               {acct && acct.full_name.toLowerCase() !== displayName(r).toLowerCase() && <span className="text-slate-500">→ {acct.full_name}</span>}
                               <span className="ml-auto flex gap-1">
@@ -341,6 +383,43 @@ export default function GroupsManager() {
                                   ✕
                                 </button>
                               </span>
+                            </div>
+                            <div className="ml-9 mt-0.5">
+                              {editEmail?.id === r.id ? (
+                                <form
+                                  className="flex gap-1"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const v = editEmail.value.trim();
+                                    if (v && !isEmail(v)) {
+                                      setErr(`"${v}" is not a valid email address.`);
+                                      return;
+                                    }
+                                    act(`em:${r.id}`, () => store.setRosterEmail(r.id, v || null)).then(() => setEditEmail(null));
+                                  }}
+                                >
+                                  <input
+                                    className="w-full rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
+                                    autoFocus
+                                    type="email"
+                                    value={editEmail.value}
+                                    onChange={(e) => setEditEmail({ id: r.id, value: e.target.value })}
+                                    aria-label={`Email for ${displayName(r)}`}
+                                  />
+                                  <button className="btn-primary px-1.5 py-0 text-[11px]">Save</button>
+                                  <button type="button" className="btn-ghost px-1.5 py-0 text-[11px]" onClick={() => setEditEmail(null)}>
+                                    Cancel
+                                  </button>
+                                </form>
+                              ) : (
+                                <button
+                                  className="group font-mono text-[11px] text-slate-500 hover:text-slate-200"
+                                  onClick={() => setEditEmail({ id: r.id, value: r.email ?? '' })}
+                                  title="Edit email. A student who signs up with this email is placed in this group."
+                                >
+                                  {r.email ?? 'add email'} <span className="text-slate-600 group-hover:text-uno-300">✎</span>
+                                </button>
+                              )}
                             </div>
                             {cands.length > 0 && (
                               <div className="ml-4 mt-0.5 flex flex-wrap gap-1">

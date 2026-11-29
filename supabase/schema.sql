@@ -448,3 +448,84 @@ begin
 end $$;
 revoke execute on function public.link_roster_students() from public, anon;
 grant execute on function public.link_roster_students() to authenticated;
+
+-- ---------------------------------------------------------------- class-list emails, order and group representatives
+alter table public.roster_entries add column if not exists email text check (email is null or email = lower(btrim(email))) ;
+alter table public.roster_entries add column if not exists position int not null default 0;
+alter table public.roster_entries add column if not exists is_representative boolean not null default false;
+create unique index if not exists roster_entries_email_uidx on public.roster_entries (email) where email is not null;
+-- at most one representative per group
+create unique index if not exists roster_entries_one_rep_uidx on public.roster_entries (group_id) where is_representative;
+
+-- Sign-up placement: an exact email on the class list wins; otherwise fall back to the name rule.
+create or replace function public.claim_roster_entry(p_student uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_typed text[];
+  v_email text;
+  v_count int;
+  v_entry uuid;
+  v_group uuid;
+begin
+  select public.name_tokens(p.full_name), lower(u.email) into v_typed, v_email
+  from public.profiles p join auth.users u on u.id = p.id
+  where p.id = p_student and p.role = 'student' and p.group_id is null;
+  if not found then return null; end if;
+
+  select r.id, r.group_id into v_entry, v_group
+  from public.roster_entries r where r.student_id is null and r.email is not null and r.email = v_email;
+  if v_entry is null then
+    if v_typed is null or cardinality(v_typed) = 0 then return null; end if;
+    select count(*), (array_agg(r.id))[1], (array_agg(r.group_id))[1] into v_count, v_entry, v_group
+    from public.roster_entries r
+    where r.student_id is null
+      and cardinality(public.surname_tokens(r.last_name)) > 0
+      and cardinality(public.name_tokens(r.given_names)) > 0
+      and (public.surname_tokens(r.last_name) <@ v_typed
+           or (cardinality(public.surname_tokens(r.last_name)) > 1 and array_to_string(public.surname_tokens(r.last_name), '') = any (v_typed)))
+      and public.name_tokens(r.given_names) && v_typed;
+    if v_count <> 1 then return null; end if;
+  end if;
+  update public.roster_entries set student_id = p_student where id = v_entry and student_id is null;
+  perform set_config('app.roster_claim', 'on', true);
+  update public.profiles set group_id = v_group where id = p_student;
+  perform set_config('app.roster_claim', 'off', true);
+  return v_group;
+end $$;
+revoke execute on function public.claim_roster_entry(uuid) from public, anon, authenticated;
+
+-- The caller's group representative (name from the class list + account id once they signed up).
+create or replace function public.my_group_representative()
+returns table (display_name text, student_id uuid)
+language sql stable security definer set search_path = public as $$
+  select case when r.given_names <> '' then r.last_name || ', ' || r.given_names else r.last_name end, r.student_id
+  from public.roster_entries r
+  where r.is_representative and r.group_id = public.my_group_id();
+$$;
+revoke execute on function public.my_group_representative() from public, anon;
+grant execute on function public.my_group_representative() to authenticated;
+
+-- Submissions: students submit for their own group, and only the group representative may submit
+-- (groups without a representative let any member submit).
+create or replace function public.guard_submission_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_instructor() then
+    new.student_id := auth.uid();
+    new.group_id := public.my_group_id();
+    if new.group_id is null then
+      raise exception 'You are not in a lab group yet. Ask your instructor to add you to one.' using errcode = '42501';
+    end if;
+    if exists (select 1 from public.roster_entries r where r.group_id = new.group_id and r.is_representative)
+       and not exists (select 1 from public.roster_entries r where r.group_id = new.group_id and r.is_representative and r.student_id = auth.uid()) then
+      raise exception 'Only your group representative can submit for the group.' using errcode = '42501';
+    end if;
+    new.instructor_score := null;
+    new.instructor_feedback := null;
+    new.graded_at := null;
+    new.status := 'auto_graded';
+    new.submitted_at := now();
+  end if;
+  return new;
+end $$;
+revoke execute on function public.guard_submission_insert() from public, anon, authenticated;

@@ -210,3 +210,26 @@ describe('class roster layouts + matching refinements', () => {
     expect(nameMatches(deleon, 'Lara Leon')).toBe(false);
   });
 });
+
+describe('class-list emails + representatives', () => {
+  it('builds first.last sample emails, unique, Jr dropped, joined surnames', async () => {
+    const { sampleEmail } = await import('../src/lib/roster');
+    const used = new Set<string>();
+    expect(sampleEmail({ last_name: 'Dalisay', given_names: 'A.j.mae Ka-ay' }, used)).toBe('ajmae.dalisay@jhcsc.edu.ph');
+    expect(sampleEmail({ last_name: 'Esteban Jr', given_names: 'Felix Uy' }, used)).toBe('felix.esteban@jhcsc.edu.ph');
+    expect(sampleEmail({ last_name: 'De Leon', given_names: 'Lara Mae Go' }, used)).toBe('lara.deleon@jhcsc.edu.ph');
+    expect(sampleEmail({ last_name: 'Castañeda', given_names: 'Niña Grace' }, used)).toBe('nina.castaneda@jhcsc.edu.ph');
+    expect(sampleEmail({ last_name: 'Mangubat', given_names: '' }, used)).toBe('mangubat@jhcsc.edu.ph');
+    expect(sampleEmail({ last_name: 'De Leon', given_names: 'Lara Joy' }, used)).toBe('lara.deleon2@jhcsc.edu.ph'); // duplicate -> numbered
+  });
+  it('only the representative may submit when one is set', async () => {
+    const { canSubmit } = await import('../src/lib/team');
+    const me = { id: 'a', full_name: 'A', role: 'student' as const, section: null, group_id: 'g', created_at: '' };
+    const base = { me, group: { id: 'g', name: 'G', section: null, created_at: '' }, members: [me] };
+    expect(canSubmit({ ...base, representative: null })).toBe(true);
+    expect(canSubmit({ ...base, representative: { display_name: 'A', student_id: 'a' } })).toBe(true);
+    expect(canSubmit({ ...base, representative: { display_name: 'B', student_id: 'b' } })).toBe(false);
+    expect(canSubmit({ ...base, representative: { display_name: 'B', student_id: null } })).toBe(false);
+    expect(canSubmit({ ...base, group: null, representative: null })).toBe(false);
+  });
+});
