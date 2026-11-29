@@ -1,0 +1,124 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { EventLog, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { DataStore, SignUpInput } from './types';
+
+/**
+ * SUPABASE MODE: Postgres + Auth + Realtime. Row Level Security in supabase/schema.sql
+ * enforces RBAC server-side; this client never trusts its own role checks.
+ */
+export class SupabaseStore implements DataStore {
+  readonly mode = 'supabase' as const;
+  private sb: SupabaseClient;
+
+  constructor(url: string, anonKey: string) {
+    this.sb = createClient(url, anonKey, { realtime: { params: { eventsPerSecond: 20 } } });
+  }
+
+  private async profileFor(userId: string): Promise<Profile | null> {
+    const { data, error } = await this.sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (error) throw error;
+    return data as Profile | null;
+  }
+
+  async currentProfile() {
+    const { data } = await this.sb.auth.getSession();
+    const uid = data.session?.user.id;
+    return uid ? this.profileFor(uid) : null;
+  }
+  async signIn(email: string, password?: string) {
+    const { data, error } = await this.sb.auth.signInWithPassword({ email, password: password ?? '' });
+    if (error) throw error;
+    const p = await this.profileFor(data.user.id);
+    if (!p) throw new Error('No profile row for this user (did the handle_new_user trigger run?)');
+    return p;
+  }
+  async signUp(input: SignUpInput) {
+    const { data, error } = await this.sb.auth.signUp({
+      email: input.email,
+      password: input.password,
+      options: { data: { full_name: input.full_name, section: input.section } },
+    });
+    if (error) throw error;
+    if (!data.session) throw new Error('Check your email to confirm the account, then sign in.');
+    const p = await this.profileFor(data.user!.id);
+    if (!p) throw new Error('Profile was not created');
+    return p;
+  }
+  async signOut() {
+    await this.sb.auth.signOut();
+  }
+  onAuthChange(cb: (p: Profile | null) => void) {
+    const { data } = this.sb.auth.onAuthStateChange((_evt, session) => {
+      if (!session) cb(null);
+      else this.profileFor(session.user.id).then(cb, () => cb(null));
+    });
+    return () => data.subscription.unsubscribe();
+  }
+
+  private async rows<T>(q: PromiseLike<{ data: unknown; error: unknown }>): Promise<T> {
+    const { data, error } = await q;
+    if (error) throw error;
+    return data as T;
+  }
+
+  listProfiles() {
+    return this.rows<Profile[]>(this.sb.from('profiles').select('*').order('full_name'));
+  }
+  listModules() {
+    return this.rows<Module[]>(this.sb.from('modules').select('*').order('order_index'));
+  }
+  listLessons() {
+    return this.rows<Lesson[]>(this.sb.from('lessons').select('*').order('order_index'));
+  }
+  upsertModule(m: Module) {
+    const { id, ...rest } = m;
+    return this.rows<Module>(this.sb.from('modules').upsert(id ? m : rest).select().single());
+  }
+  async deleteModule(id: string) {
+    await this.rows(this.sb.from('modules').delete().eq('id', id));
+  }
+  upsertLesson(l: Lesson) {
+    const { id, ...rest } = l;
+    return this.rows<Lesson>(this.sb.from('lessons').upsert(id ? l : rest).select().single());
+  }
+  async deleteLesson(id: string) {
+    await this.rows(this.sb.from('lessons').delete().eq('id', id));
+  }
+
+  listSubmissions(filter?: { student_id?: string; lesson_id?: string }) {
+    let q = this.sb.from('submissions').select('*').order('submitted_at', { ascending: false });
+    if (filter?.student_id) q = q.eq('student_id', filter.student_id);
+    if (filter?.lesson_id) q = q.eq('lesson_id', filter.lesson_id);
+    return this.rows<Submission[]>(q);
+  }
+  createSubmission(s: NewSubmission) {
+    return this.rows<Submission>(this.sb.from('submissions').insert(s).select().single());
+  }
+  gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }) {
+    return this.rows<Submission>(
+      this.sb.from('submissions').update({ ...patch, graded_at: new Date().toISOString() }).eq('id', id).select().single(),
+    );
+  }
+
+  async insertEventLogs(rows: NewEventLog[]) {
+    if (rows.length) await this.rows(this.sb.from('event_logs').insert(rows));
+  }
+  async listRecentEventLogs(limit: number) {
+    const data = await this.rows<EventLog[]>(this.sb.from('event_logs').select('*').order('occurred_at', { ascending: false }).limit(limit));
+    return data.reverse();
+  }
+  subscribeEventLogs(cb: (rows: EventLog[]) => void) {
+    const ch = this.sb
+      .channel(`event_logs_${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_logs' }, (p) => cb([p.new as EventLog]))
+      .subscribe();
+    return () => void this.sb.removeChannel(ch);
+  }
+  subscribeSubmissions(cb: () => void) {
+    const ch = this.sb
+      .channel(`submissions_${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => cb())
+      .subscribe();
+    return () => void this.sb.removeChannel(ch);
+  }
+}

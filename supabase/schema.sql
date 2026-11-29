@@ -1,0 +1,208 @@
+-- =====================================================================================
+-- Arduino Uno Event-Driven LMS · Supabase / PostgreSQL schema
+-- Run in the Supabase SQL editor (or `supabase db push`), then run seed.sql.
+-- RBAC is enforced server-side with Row Level Security + column privileges.
+-- =====================================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------- types
+do $$ begin
+  create type public.user_role as enum ('instructor', 'student');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create type public.event_source as enum ('web_serial', 'simulator');
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create type public.submission_status as enum ('submitted', 'auto_graded', 'graded', 'returned');
+exception when duplicate_object then null; end $$;
+
+-- ---------------------------------------------------------------- tables
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users (id) on delete cascade,
+  full_name   text not null default '',
+  role        public.user_role not null default 'student',
+  section     text,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.modules (
+  id           uuid primary key default gen_random_uuid(),
+  title        text not null,
+  description  text not null default '',
+  order_index  int  not null default 0,
+  topic_tag    text not null default ''
+);
+
+create table if not exists public.lessons (
+  id                         uuid primary key default gen_random_uuid(),
+  module_id                  uuid not null references public.modules (id) on delete cascade,
+  title                      text not null,
+  kit_project_refs           text[] not null default '{}',
+  objectives                 text[] not null default '{}',
+  uno_pinout_notes           text not null default '',
+  concept_notes              text not null default '',
+  blocking_reference_sketch  text not null default '',
+  event_driven_sketch        text not null default '',   -- reference refactor (hidden until released)
+  starter_sketch             text not null default '',
+  expected_events_json       jsonb not null default '{}'::jsonb,
+  simulator_firmware         text not null default 'lab1a_serial',
+  solution_visible           boolean not null default false,
+  order_index                int not null default 0
+);
+create index if not exists lessons_module_idx on public.lessons (module_id, order_index);
+
+create table if not exists public.submissions (
+  id                   uuid primary key default gen_random_uuid(),
+  lesson_id            uuid not null references public.lessons (id) on delete cascade,
+  student_id           uuid not null references public.profiles (id) on delete cascade,
+  sketch_code          text not null,
+  event_trace_json     jsonb not null default '[]'::jsonb,
+  static_audit_json    jsonb not null default '{}'::jsonb,
+  trace_report_json    jsonb not null default '{}'::jsonb,
+  validation_score     int  not null default 0 check (validation_score between 0 and 100),
+  instructor_score     int  check (instructor_score between 0 and 100),
+  instructor_feedback  text,
+  status               public.submission_status not null default 'auto_graded',
+  submitted_at         timestamptz not null default now(),
+  graded_at            timestamptz,
+  constraint trace_size check (pg_column_size(event_trace_json) < 2000000)
+);
+create index if not exists submissions_student_idx on public.submissions (student_id, lesson_id, submitted_at desc);
+create index if not exists submissions_lesson_idx on public.submissions (lesson_id, submitted_at desc);
+
+create table if not exists public.event_logs (
+  id            uuid primary key default gen_random_uuid(),
+  student_id    uuid not null references public.profiles (id) on delete cascade,
+  lesson_id     uuid not null references public.lessons (id) on delete cascade,
+  source        public.event_source not null,
+  event_name    text not null,
+  payload_json  jsonb not null,
+  occurred_at   timestamptz not null default now()
+);
+create index if not exists event_logs_recent_idx on public.event_logs (occurred_at desc);
+create index if not exists event_logs_student_idx on public.event_logs (student_id, lesson_id, occurred_at desc);
+
+-- ---------------------------------------------------------------- helpers
+create or replace function public.is_instructor() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role = 'instructor');
+$$;
+
+-- New auth users always become students; instructors are promoted by an admin in SQL.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, full_name, section, role)
+  values (new.id,
+          coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)),
+          nullif(new.raw_user_meta_data ->> 'section', ''),
+          'student')
+  on conflict (id) do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Students may only insert their own auto-graded submissions; grading fields stay instructor-only.
+create or replace function public.guard_submission_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_instructor() then
+    new.student_id := auth.uid();
+    new.instructor_score := null;
+    new.instructor_feedback := null;
+    new.graded_at := null;
+    new.status := 'auto_graded';
+    new.submitted_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists submissions_guard_insert on public.submissions;
+create trigger submissions_guard_insert before insert on public.submissions
+  for each row execute function public.guard_submission_insert();
+
+-- Keep telemetry bounded: delete event logs older than 14 days on insert (cheap, index-backed).
+create or replace function public.prune_event_logs() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if random() < 0.01 then
+    delete from public.event_logs where occurred_at < now() - interval '14 days';
+  end if;
+  return null;
+end $$;
+drop trigger if exists event_logs_prune on public.event_logs;
+create trigger event_logs_prune after insert on public.event_logs
+  for each statement execute function public.prune_event_logs();
+
+-- ---------------------------------------------------------------- RLS
+alter table public.profiles    enable row level security;
+alter table public.modules     enable row level security;
+alter table public.lessons     enable row level security;
+alter table public.submissions enable row level security;
+alter table public.event_logs  enable row level security;
+
+-- profiles
+drop policy if exists profiles_select on public.profiles;
+create policy profiles_select on public.profiles for select to authenticated
+  using (id = auth.uid() or public.is_instructor());
+drop policy if exists profiles_update_self on public.profiles;
+create policy profiles_update_self on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+drop policy if exists profiles_instructor_all on public.profiles;
+create policy profiles_instructor_all on public.profiles for update to authenticated
+  using (public.is_instructor()) with check (true);
+-- students can change their name/section but never their role
+revoke update on public.profiles from authenticated;
+grant update (full_name, section) on public.profiles to authenticated;
+
+-- curriculum: everyone signed in reads; instructors write
+drop policy if exists modules_read on public.modules;
+create policy modules_read on public.modules for select to authenticated using (true);
+drop policy if exists modules_write on public.modules;
+create policy modules_write on public.modules for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+drop policy if exists lessons_read on public.lessons;
+create policy lessons_read on public.lessons for select to authenticated using (true);
+drop policy if exists lessons_write on public.lessons;
+create policy lessons_write on public.lessons for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+-- Hide unreleased reference refactors from students at the column level via a view-free approach:
+-- students read lessons through RLS above; the app only shows event_driven_sketch when
+-- solution_visible = true. For strict secrecy, uncomment the next two lines (students then
+-- read lessons without that column and instructors use the service role / is_instructor policy).
+-- revoke select on public.lessons from authenticated;
+-- grant select (id, module_id, title, kit_project_refs, objectives, uno_pinout_notes, concept_notes, blocking_reference_sketch, starter_sketch, expected_events_json, simulator_firmware, solution_visible, order_index) on public.lessons to authenticated;
+
+-- submissions
+drop policy if exists submissions_select on public.submissions;
+create policy submissions_select on public.submissions for select to authenticated
+  using (student_id = auth.uid() or public.is_instructor());
+drop policy if exists submissions_insert on public.submissions;
+create policy submissions_insert on public.submissions for insert to authenticated
+  with check (student_id = auth.uid() or public.is_instructor());
+drop policy if exists submissions_grade on public.submissions;
+create policy submissions_grade on public.submissions for update to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+drop policy if exists submissions_delete on public.submissions;
+create policy submissions_delete on public.submissions for delete to authenticated
+  using (public.is_instructor());
+
+-- event logs (telemetry)
+drop policy if exists event_logs_insert on public.event_logs;
+create policy event_logs_insert on public.event_logs for insert to authenticated
+  with check (student_id = auth.uid());
+drop policy if exists event_logs_select on public.event_logs;
+create policy event_logs_select on public.event_logs for select to authenticated
+  using (student_id = auth.uid() or public.is_instructor());
+
+-- ---------------------------------------------------------------- realtime
+do $$ begin
+  alter publication supabase_realtime add table public.event_logs;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.submissions;
+exception when duplicate_object then null; end $$;

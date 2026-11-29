@@ -1,0 +1,225 @@
+import type { EventLog, Lesson, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import { SEED } from '../../data/sketches';
+import { demoProfiles, demoSubmissions } from './demoSeed';
+import type { DataStore, SignUpInput } from './types';
+
+/**
+ * LOCAL DEMO MODE: the whole LMS runs in the browser with no backend.
+ *  - persistence: localStorage
+ *  - "realtime": BroadcastChannel, so an instructor tab sees student telemetry from other tabs live
+ */
+const KEY = 'uno-event-lms:v1';
+// Per-tab session (sessionStorage) so one browser can run an instructor tab and a student tab side by side.
+const SESSION_KEY = 'uno-event-lms:session';
+const session = {
+  get: () => {
+    try {
+      return sessionStorage.getItem(SESSION_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set: (v: string | null) => {
+    try {
+      if (v) sessionStorage.setItem(SESSION_KEY, v);
+      else sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* storage blocked */
+    }
+  },
+};
+const MAX_LOGS = 4000;
+
+interface DB {
+  profiles: Profile[];
+  modules: Module[];
+  lessons: Lesson[];
+  submissions: Submission[];
+  event_logs: EventLog[];
+}
+
+type Msg = { type: 'event_logs'; rows: EventLog[] } | { type: 'submissions' } | { type: 'curriculum' };
+
+const uid = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => ((Math.random() * 16) | 0).toString(16));
+
+function seed(): DB {
+  const profiles = demoProfiles();
+  const students = profiles.filter((p) => p.role === 'student');
+  return {
+    profiles,
+    modules: SEED.modules,
+    lessons: SEED.lessons,
+    submissions: demoSubmissions(SEED.lessons, students),
+    event_logs: [],
+  };
+}
+
+export class LocalStore implements DataStore {
+  readonly mode = 'local' as const;
+  private db: DB;
+  private channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('uno-event-lms') : null;
+  private logSubs = new Set<(rows: EventLog[]) => void>();
+  private subSubs = new Set<() => void>();
+  private authSubs = new Set<(p: Profile | null) => void>();
+
+  constructor() {
+    this.db = this.load();
+    this.channel?.addEventListener('message', (e: MessageEvent<Msg>) => {
+      if (e.data.type === 'event_logs') {
+        this.db.event_logs = [...this.db.event_logs, ...e.data.rows].slice(-MAX_LOGS);
+        this.logSubs.forEach((cb) => cb(e.data.type === 'event_logs' ? e.data.rows : []));
+      } else {
+        this.db = this.load();
+        if (e.data.type === 'submissions') this.subSubs.forEach((cb) => cb());
+      }
+    });
+  }
+
+  private load(): DB {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DB;
+        if (parsed.lessons?.length) return parsed;
+      }
+    } catch {
+      /* corrupted or unavailable storage -> reseed */
+    }
+    const fresh = seed();
+    this.persist(fresh);
+    return fresh;
+  }
+
+  private persist(db: DB = this.db) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(db));
+    } catch {
+      // quota exceeded: drop telemetry history first, it is the bulk of the data
+      db.event_logs = db.event_logs.slice(-500);
+      try {
+        localStorage.setItem(KEY, JSON.stringify(db));
+      } catch {
+        /* storage unavailable (private mode): keep working in memory */
+      }
+    }
+  }
+
+  private broadcast(msg: Msg) {
+    this.channel?.postMessage(msg);
+  }
+
+  async currentProfile() {
+    const id = session.get();
+    return this.db.profiles.find((p) => p.id === id) ?? null;
+  }
+  async signIn(id: string) {
+    const p = this.db.profiles.find((x) => x.id === id);
+    if (!p) throw new Error('Unknown demo user');
+    session.set(p.id);
+    this.authSubs.forEach((cb) => cb(p));
+    return p;
+  }
+  async signUp(input: SignUpInput) {
+    const p: Profile = { id: uid(), full_name: input.full_name, section: input.section || null, role: 'student', created_at: new Date().toISOString() };
+    this.db.profiles.push(p);
+    this.persist();
+    return this.signIn(p.id);
+  }
+  async signOut() {
+    session.set(null);
+    this.authSubs.forEach((cb) => cb(null));
+  }
+  onAuthChange(cb: (p: Profile | null) => void) {
+    this.authSubs.add(cb);
+    return () => this.authSubs.delete(cb);
+  }
+
+  async listProfiles() {
+    return [...this.db.profiles];
+  }
+  async listModules() {
+    return [...this.db.modules].sort((a, b) => a.order_index - b.order_index);
+  }
+  async listLessons() {
+    return [...this.db.lessons].sort((a, b) => a.order_index - b.order_index);
+  }
+  async upsertModule(m: Module) {
+    const next = { ...m, id: m.id || uid() };
+    this.db.modules = [...this.db.modules.filter((x) => x.id !== next.id), next];
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+    return next;
+  }
+  async deleteModule(id: string) {
+    this.db.modules = this.db.modules.filter((m) => m.id !== id);
+    const lessonIds = new Set(this.db.lessons.filter((l) => l.module_id === id).map((l) => l.id));
+    this.db.lessons = this.db.lessons.filter((l) => l.module_id !== id);
+    this.db.submissions = this.db.submissions.filter((s) => !lessonIds.has(s.lesson_id));
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async upsertLesson(l: Lesson) {
+    const next = { ...l, id: l.id || uid() };
+    this.db.lessons = [...this.db.lessons.filter((x) => x.id !== next.id), next];
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+    return next;
+  }
+  async deleteLesson(id: string) {
+    this.db.lessons = this.db.lessons.filter((l) => l.id !== id);
+    this.db.submissions = this.db.submissions.filter((s) => s.lesson_id !== id);
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+
+  async listSubmissions(filter?: { student_id?: string; lesson_id?: string }) {
+    return this.db.submissions
+      .filter((s) => (!filter?.student_id || s.student_id === filter.student_id) && (!filter?.lesson_id || s.lesson_id === filter.lesson_id))
+      .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
+  }
+  async createSubmission(s: NewSubmission) {
+    const row: Submission = { ...s, id: uid(), instructor_score: null, instructor_feedback: null, graded_at: null };
+    this.db.submissions.push(row);
+    this.persist();
+    this.subSubs.forEach((cb) => cb());
+    this.broadcast({ type: 'submissions' });
+    return row;
+  }
+  async gradeSubmission(id: string, patch: { instructor_score: number | null; instructor_feedback: string; status: 'graded' | 'returned' }) {
+    const s = this.db.submissions.find((x) => x.id === id);
+    if (!s) throw new Error('Submission not found');
+    Object.assign(s, patch, { graded_at: new Date().toISOString() });
+    this.persist();
+    this.subSubs.forEach((cb) => cb());
+    this.broadcast({ type: 'submissions' });
+    return { ...s };
+  }
+
+  async insertEventLogs(rows: NewEventLog[]) {
+    if (!rows.length) return;
+    const full = rows.map((r) => ({ ...r, id: uid() }));
+    this.db.event_logs = [...this.db.event_logs, ...full].slice(-MAX_LOGS);
+    this.persist();
+    this.logSubs.forEach((cb) => cb(full));
+    this.broadcast({ type: 'event_logs', rows: full });
+  }
+  async listRecentEventLogs(limit: number) {
+    return this.db.event_logs.slice(-limit);
+  }
+  subscribeEventLogs(cb: (rows: EventLog[]) => void) {
+    this.logSubs.add(cb);
+    return () => this.logSubs.delete(cb);
+  }
+  subscribeSubmissions(cb: () => void) {
+    this.subSubs.add(cb);
+    return () => this.subSubs.delete(cb);
+  }
+  async resetDemo() {
+    this.db = seed();
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+}

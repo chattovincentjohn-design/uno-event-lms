@@ -1,0 +1,43 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from './context/AuthContext';
+import Layout from './components/Layout';
+import LoginPage from './pages/LoginPage';
+import StudentHome from './pages/student/StudentHome';
+import LessonPage from './pages/student/LessonPage';
+import MySubmissions from './pages/student/MySubmissions';
+import InstructorDashboard from './pages/instructor/InstructorDashboard';
+import SubmissionsReview from './pages/instructor/SubmissionsReview';
+import TelemetryMonitor from './pages/instructor/TelemetryMonitor';
+import CurriculumManager from './pages/instructor/CurriculumManager';
+import SetupGuide from './pages/SetupGuide';
+import type { ReactElement } from 'react';
+import type { Role } from './types/db';
+
+function Guard({ role, children }: { role?: Role; children: ReactElement }) {
+  const { profile, loading } = useAuth();
+  if (loading) return <div className="p-10 text-slate-400">Loading…</div>;
+  if (!profile) return <Navigate to="/login" replace />;
+  if (role && profile.role !== role) return <Navigate to={profile.role === 'instructor' ? '/instructor' : '/student'} replace />;
+  return children;
+}
+
+export default function App() {
+  const { profile } = useAuth();
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<Layout />}>
+        <Route path="/" element={<Navigate to={profile ? (profile.role === 'instructor' ? '/instructor' : '/student') : '/login'} replace />} />
+        <Route path="/student" element={<Guard role="student"><StudentHome /></Guard>} />
+        <Route path="/student/submissions" element={<Guard role="student"><MySubmissions /></Guard>} />
+        <Route path="/lesson/:lessonId" element={<Guard><LessonPage /></Guard>} />
+        <Route path="/instructor" element={<Guard role="instructor"><InstructorDashboard /></Guard>} />
+        <Route path="/instructor/submissions" element={<Guard role="instructor"><SubmissionsReview /></Guard>} />
+        <Route path="/instructor/telemetry" element={<Guard role="instructor"><TelemetryMonitor /></Guard>} />
+        <Route path="/instructor/curriculum" element={<Guard role="instructor"><CurriculumManager /></Guard>} />
+        <Route path="/setup" element={<Guard><SetupGuide /></Guard>} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

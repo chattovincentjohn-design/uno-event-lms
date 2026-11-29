@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --color-uno-50: #e6fbfb;
+  --color-uno-300: #5fd4d8;
+  --color-uno-400: #2bbfc4;
+  --color-uno-500: #00979d;
+  --color-uno-600: #00787d;
+  --color-uno-700: #005c60;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-slate-950 text-slate-200 antialiased; }
+
+@utility card {
+  @apply rounded-xl border border-slate-800 bg-slate-900/70;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40;
+}
+@utility btn-primary {
+  @apply btn bg-uno-500 text-white hover:bg-uno-400;
+}
+@utility btn-ghost {
+  @apply btn border border-slate-700 text-slate-200 hover:bg-slate-800;
+}
+@utility btn-danger {
+  @apply btn border border-rose-700/60 text-rose-300 hover:bg-rose-950;
+}
+@utility input {
+  @apply w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-uno-400 focus:outline-none;
+}
+@utility label {
+  @apply mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400;
+}
+@utility chip {
+  @apply inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium;
+}
+@utility tab {
+  @apply border-b-2 border-transparent px-3 py-2 text-sm text-slate-400 hover:text-slate-200;
+}
+@utility tab-active {
+  @apply border-uno-400 text-uno-300;
+}
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+
+/* C++ highlighter tokens */
+.tok-kw { color: #c792ea; }
+.tok-type { color: #82aaff; }
+.tok-fn { color: #ffcb6b; }
+.tok-num { color: #f78c6c; }
+.tok-str { color: #c3e88d; }
+.tok-com { color: #64748b; font-style: italic; }
+.tok-pp { color: #89ddff; }
+.tok-bad { background: rgba(244, 63, 94, 0.25); border-radius: 2px; }

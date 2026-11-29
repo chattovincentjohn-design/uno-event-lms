@@ -1,0 +1,32 @@
+# Arduino Uno Event-Driven LMS
+
+A web LMS for a college **Event-Driven Programming** course built on the **Basic Starter Kit for Arduino Uno (CH340)**. Students refactor the kit's 17 blocking `delay()` projects into non-blocking event loops, ISRs and finite-state machines. They run each lab on a real Uno over **Web Serial** or in a built-in **Kit Simulator**, record JSON event traces, and submit `.ino` code plus traces for automatic validation and instructor grading.
+
+## Quick start (works out of the box, no backend)
+```bash
+npm install
+npm run dev          # http://localhost:5173
+```
+With no Supabase keys the app runs in **local demo mode**: localStorage for data and BroadcastChannel for realtime. It is seeded with 5 modules, 8 labs, 1 instructor, 6 students and 29 demo submissions; those submissions were produced by actually running the simulator and validator. Open one tab as *Demo Instructor → Live Telemetry* and another as a student in a Lab Workbench to watch telemetry arrive live.
+
+## Supabase mode
+1. Create a Supabase project. In the SQL editor run `supabase/schema.sql`, then `supabase/seed.sql`.
+2. `cp .env.example .env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+3. Sign up in the app (everyone starts as a student), then promote instructors:
+   `update public.profiles set role = 'instructor' where id = (select id from auth.users where email = 'you@school.edu');`
+4. After editing `src/data/curriculum.ts` or any `firmware/**/*.ino`, regenerate the seed with `npm run seed:sql`.
+
+## Scripts
+| Command | What it does |
+|---|---|
+| `npm run dev` / `build` / `preview` | Vite dev server / type-check + production build / serve `dist/` |
+| `npm test` | 39 Vitest tests: auditor rules, protocol, debounce, and every lab's simulated trace (event-driven ≥ 95, blocking kit sketch lower) |
+| `npm run seed:sql` | Regenerate `supabase/seed.sql` from the curriculum and firmware sources |
+
+## Docs
+- `docs/ARCHITECTURE.md`: system architecture, Uno JSON serial protocol, SRAM-safe `snprintf_P`, validator rules, data model
+- `docs/SETUP_GUIDE.md`: Arduino IDE + CH340 driver setup, troubleshooting, classroom testing guide (also shown in-app under **Setup & CH340**)
+- `firmware/`: flash-ready event-driven sketches, student starters, and the original kit reference sketches
+
+## Browser support
+Web Serial: Chrome / Edge / Opera on desktop, over `https://` or `localhost`. Everything else, including the simulator, works in any modern browser.

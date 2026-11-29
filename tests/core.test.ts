@@ -1,0 +1,117 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { buildCurriculum } from '../src/data/curriculum';
+import { auditSketch } from '../src/lib/staticAudit';
+import { parseLine, LineSplitter } from '../src/lib/protocol';
+import { validateSubmission } from '../src/lib/traceValidator';
+import { FIRMWARE_SPECS, runScenarioHeadless } from '../src/lib/simulator/specs';
+import type { EventFrame } from '../src/types/db';
+
+const read = (p: string) => readFileSync(join(__dirname, '..', 'firmware', p), 'utf8');
+const { lessons } = buildCurriculum(read);
+const framesOf = (lines: string[]) =>
+  lines.map(parseLine).flatMap((p) => (p.kind === 'frame' ? [p.frame as EventFrame] : []));
+
+describe('event-driven reference sketches (static audit)', () => {
+  for (const l of lessons) {
+    it(`${l.title}: no errors`, () => {
+      const a = auditSketch(l.event_driven_sketch, l.expected_events_json.staticRules);
+      const errs = a.findings.filter((f) => f.severity === 'error');
+      expect(errs, JSON.stringify(errs, null, 1)).toHaveLength(0);
+      expect(a.score).toBeGreaterThanOrEqual(90);
+      const warns = a.findings.filter((f) => f.severity === 'warning').map((f) => `${f.rule}@${f.line}`);
+      expect(warns, warns.join(', ')).toHaveLength(0);
+    });
+  }
+});
+
+describe('blocking kit sketches are flagged', () => {
+  for (const l of lessons) {
+    it(`${l.title}: blocking reference fails`, () => {
+      const a = auditSketch(l.blocking_reference_sketch, l.expected_events_json.staticRules);
+      expect(a.findings.some((f) => f.severity === 'error')).toBe(true);
+    });
+  }
+});
+
+describe('simulator scenario traces validate against rubrics', () => {
+  for (const l of lessons) {
+    const spec = FIRMWARE_SPECS[l.simulator_firmware];
+    it(`${l.title}: event-driven trace scores 100`, () => {
+      const frames = framesOf(runScenarioHeadless(spec));
+      const v = validateSubmission(l.event_driven_sketch, frames, l.expected_events_json);
+      const failed = v.trace.checks.filter((c) => !c.passed);
+      expect(failed, JSON.stringify({ failed, issues: v.trace.issues.slice(0, 5) }, null, 1)).toHaveLength(0);
+      expect(v.score).toBeGreaterThanOrEqual(95);
+    });
+    if (spec.createBlocking) {
+      it(`${l.title}: blocking trace scores lower`, () => {
+        const frames = framesOf(runScenarioHeadless(spec, true));
+        const v = validateSubmission(l.blocking_reference_sketch, frames, l.expected_events_json);
+        expect(v.trace.score).toBeLessThan(90);
+        expect(v.score).toBeLessThan(70);
+      });
+    }
+  }
+});
+
+describe('button debounce', () => {
+  it('a bouncy 180 ms tap yields exactly one PED_REQUEST (press + release bounce rejected)', () => {
+    const spec = FIRMWARE_SPECS.lab1b_traffic;
+    const frames = framesOf(runScenarioHeadless({ ...spec, scenario: [spec.scenario[0]], scenarioDurationMs: 4000 }));
+    expect(frames.filter((f) => f.event === 'PED_REQUEST')).toHaveLength(1);
+  });
+  it('Lab 2A: three bouncy taps toggle the LED exactly three times', () => {
+    const frames = framesOf(runScenarioHeadless(FIRMWARE_SPECS.lab2a_edges));
+    expect(frames.filter((f) => f.event === 'LED_TOGGLED')).toHaveLength(3);
+  });
+});
+
+describe('static audit rules', () => {
+  it('flags non-volatile ISR variables, Serial in ISR, invalid interrupt pins', () => {
+    const src = `
+bool flag = false;
+volatile unsigned long at = 0;
+void isr() { flag = true; at = millis(); Serial.println("x"); }
+void setup() { Serial.begin(9600); attachInterrupt(digitalPinToInterrupt(7), isr, RISING); }
+void loop() { if (flag) { flag = false; } }`;
+    const a = auditSketch(src, { requireMillis: true });
+    const rules = a.findings.map((f) => f.rule);
+    expect(rules).toContain('ISR_NON_VOLATILE');
+    expect(rules).toContain('ISR_SERIAL');
+    expect(rules).toContain('INT_PIN_INVALID');
+    expect(rules).toContain('NON_ATOMIC_READ');
+  });
+  it('ignores delay( inside comments and strings', () => {
+    const a = auditSketch('// delay(500)\nvoid loop(){ const char* s = "delay(3)"; unsigned long t = millis(); }');
+    expect(a.findings.find((f) => f.rule === 'BLOCKING_DELAY')).toBeUndefined();
+  });
+  it('flags String, sprintf, %f, int millis, rollover-unsafe compare, bad PWM pin', () => {
+    const src = `String s; char b[300]; int t = millis();
+void loop(){ sprintf(b, "%f", 1.0); if (millis() > t + 100) {} analogWrite(7, 10); }`;
+    const rules = auditSketch(src).findings.map((f) => f.rule);
+    expect(auditSketch('unsigned long now = millis();').findings.map((f) => f.rule)).not.toContain('MILLIS_TYPE');
+    for (const r of ['HEAP_STRING', 'UNBOUNDED_SPRINTF', 'AVR_NO_FLOAT_PRINTF', 'MILLIS_TYPE', 'ROLLOVER_UNSAFE', 'PWM_PIN_INVALID', 'SRAM_BUFFER'])
+      expect(rules).toContain(r);
+  });
+  it('starter templates compile-level sanity: Lab2A starter flags non-volatile', () => {
+    const l = lessons.find((x) => x.simulator_firmware === 'lab2a_edges')!;
+    const rules = auditSketch(l.starter_sketch).findings.map((f) => f.rule);
+    expect(rules).toContain('ISR_NON_VOLATILE');
+  });
+});
+
+describe('protocol', () => {
+  it('parses frames, raw lines and malformed JSON', () => {
+    expect(parseLine('{"event":"BOOT","pin":-1,"state":"X","ms":0}').kind).toBe('frame');
+    expect(parseLine('Hello World!').kind).toBe('raw');
+    expect(parseLine('{"event":"BOOT","pin":-1,"sta').kind).toBe('malformed');
+    expect(parseLine('{"pin":1,"ms":3}').kind).toBe('malformed');
+  });
+  it('splits chunked serial data into lines', () => {
+    const s = new LineSplitter();
+    expect(s.push('{"event":"A",')).toEqual([]);
+    expect(s.push('"ms":1}\r\n{"ev')).toEqual(['{"event":"A","ms":1}']);
+  });
+});

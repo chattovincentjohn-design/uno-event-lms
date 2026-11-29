@@ -1,0 +1,197 @@
+// Core data model shared by the Supabase backend and the local demo store.
+// Mirrors supabase/schema.sql exactly (snake_case column names).
+
+export type Role = 'instructor' | 'student';
+export type EventSource = 'web_serial' | 'simulator';
+export type SubmissionStatus = 'submitted' | 'auto_graded' | 'graded' | 'returned';
+export type FirmwareId =
+  | 'lab1a_serial'
+  | 'lab1b_traffic'
+  | 'lab2a_edges'
+  | 'lab2b_alarm'
+  | 'lab3a_analog'
+  | 'lab3b_threshold'
+  | 'lab4a_sevenseg'
+  | 'lab5_capstone';
+
+export interface Profile {
+  id: string;
+  full_name: string;
+  role: Role;
+  section: string | null;
+  created_at: string;
+}
+
+export interface Module {
+  id: string;
+  title: string;
+  description: string;
+  order_index: number;
+  topic_tag: string;
+}
+
+/** One JSON frame emitted by the Uno (or the simulator) on a single line. */
+export interface EventFrame {
+  event: string;
+  ms: number;
+  pin?: number;
+  state?: string;
+  from?: string;
+  value?: number;
+  [extra: string]: unknown;
+}
+
+export interface ExpectedEventRule {
+  event: string;
+  minCount?: number;
+  pin?: number;
+  state?: string;
+  description?: string;
+}
+export interface TransitionRule {
+  from: string;
+  to: string;
+}
+export type TimingRule =
+  | { kind: 'state_duration'; label: string; state: string; next?: string; minMs: number; maxMs: number }
+  | { kind: 'event_period'; label: string; event: string; pin?: number; minMs: number; maxMs: number }
+  | {
+      kind: 'response';
+      label: string;
+      trigger: string;
+      triggerState?: string;
+      triggerPin?: number;
+      response: string;
+      responseState?: string;
+      responsePin?: number;
+      minMs?: number;
+      maxMs: number;
+    };
+
+export interface StaticRules {
+  forbidDelay: boolean;
+  forbidInfiniteLoop: boolean;
+  requireMillis: boolean;
+  requireEnumState?: boolean;
+  requireAttachInterrupt?: boolean;
+  requireSerialJson?: boolean;
+  interruptPins?: number[];
+  /** distinct pins used as inputs (pinMode INPUT*, analogRead, DHT.read) */
+  minInputs?: number;
+  /** distinct pins used as outputs (pinMode OUTPUT) */
+  minOutputs?: number;
+}
+
+export interface ExpectedEvents {
+  requiredEvents: ExpectedEventRule[];
+  requiredTransitions: TransitionRule[];
+  timing: TimingRule[];
+  staticRules: StaticRules;
+  weights: { static: number; trace: number };
+  minDistinctStates?: number;
+  debounceMs?: number;
+  /** Minimum events / states for open-ended capstone grading */
+  minDistinctEvents?: number;
+}
+
+export interface Lesson {
+  id: string;
+  module_id: string;
+  title: string;
+  kit_project_refs: string[];
+  objectives: string[];
+  uno_pinout_notes: string;
+  concept_notes: string;
+  blocking_reference_sketch: string;
+  event_driven_sketch: string;
+  starter_sketch: string;
+  expected_events_json: ExpectedEvents;
+  simulator_firmware: FirmwareId;
+  solution_visible: boolean;
+  order_index: number;
+}
+
+export type Severity = 'error' | 'warning' | 'info';
+export interface AuditFinding {
+  rule: string;
+  severity: Severity;
+  line: number;
+  message: string;
+  snippet: string;
+}
+export interface StaticAudit {
+  score: number;
+  findings: AuditFinding[];
+  isrs: string[];
+  volatileVars: string[];
+  stats: {
+    lines: number;
+    delayCalls: number;
+    millisCalls: number;
+    attachInterrupts: number;
+    enumStates: number;
+    estimatedGlobalBufferBytes: number;
+  };
+}
+
+export interface TraceCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  weight: number;
+  detail: string;
+}
+export interface TraceIssue {
+  kind:
+    | 'SWITCH_BOUNCE'
+    | 'LOOP_STARVATION'
+    | 'NON_MONOTONIC_MS'
+    | 'MALFORMED_FRAME'
+    | 'SLOW_RESPONSE'
+    | 'TIMING_DRIFT'
+    | 'SIM_INPUT_DURING_DELAY'
+    | 'SERIAL_LATENCY';
+  message: string;
+  ms: number;
+}
+export interface TraceReport {
+  score: number;
+  checks: TraceCheck[];
+  issues: TraceIssue[];
+  stats: {
+    frames: number;
+    durationMs: number;
+    distinctEvents: string[];
+    distinctStates: string[];
+    transitions: string[];
+  };
+}
+
+export interface Submission {
+  id: string;
+  lesson_id: string;
+  student_id: string;
+  sketch_code: string;
+  event_trace_json: EventFrame[];
+  static_audit_json: StaticAudit;
+  trace_report_json: TraceReport;
+  validation_score: number;
+  instructor_score: number | null;
+  instructor_feedback: string | null;
+  status: SubmissionStatus;
+  submitted_at: string;
+  graded_at: string | null;
+}
+
+export interface EventLog {
+  id: string;
+  student_id: string;
+  lesson_id: string;
+  source: EventSource;
+  event_name: string;
+  payload_json: EventFrame;
+  occurred_at: string;
+}
+
+export type NewEventLog = Omit<EventLog, 'id'>;
+export type NewSubmission = Omit<Submission, 'id' | 'instructor_score' | 'instructor_feedback' | 'graded_at'>;
