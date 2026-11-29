@@ -14,7 +14,9 @@ With no Supabase keys the app runs in **local demo mode**: localStorage for data
 2. `cp .env.example .env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 3. Sign up in the app (everyone starts as a student), then promote instructors:
    `update public.profiles set role = 'instructor' where id = (select id from auth.users where email = 'you@school.edu');`
-4. After editing `src/data/curriculum.ts` or any `firmware/**/*.ino`, regenerate the seed with `npm run seed:sql`.
+4. Instead of running `seed.sql`, an instructor can open **Curriculum → ⟳ Sync seed curriculum**. It upserts the 5 modules / 8 labs straight from the firmware bundled in the deployed build, keeps each lab's "solution released" setting, and never touches submissions. Use it again after changing any `firmware/**/*.ino`.
+5. After editing `src/data/curriculum.ts` or any `firmware/**/*.ino`, `npm run seed:sql` regenerates `supabase/seed.sql` for SQL-editor seeding.
+6. In Supabase **Authentication → URL Configuration**, set **Site URL** to your deployed URL so confirmation emails link back to the app. For a classroom, you can turn off **Confirm email** under Authentication → Providers → Email.
 
 ## Scripts
 | Command | What it does |

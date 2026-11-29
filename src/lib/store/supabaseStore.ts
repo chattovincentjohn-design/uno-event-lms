@@ -11,7 +11,12 @@ export class SupabaseStore implements DataStore {
   private sb: SupabaseClient;
 
   constructor(url: string, anonKey: string) {
-    this.sb = createClient(url, anonKey, { realtime: { params: { eventsPerSecond: 20 } } });
+    // PKCE puts the auth code in ?code= (query string). The implicit flow's #access_token would
+    // collide with HashRouter's #/routes.
+    this.sb = createClient(url, anonKey, {
+      auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true },
+      realtime: { params: { eventsPerSecond: 20 } },
+    });
   }
 
   private async profileFor(userId: string): Promise<Profile | null> {
@@ -36,7 +41,7 @@ export class SupabaseStore implements DataStore {
     const { data, error } = await this.sb.auth.signUp({
       email: input.email,
       password: input.password,
-      options: { data: { full_name: input.full_name, section: input.section } },
+      options: { data: { full_name: input.full_name, section: input.section }, emailRedirectTo: window.location.origin + window.location.pathname },
     });
     if (error) throw error;
     if (!data.session) throw new Error('Check your email to confirm the account, then sign in.');

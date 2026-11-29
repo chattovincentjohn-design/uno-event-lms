@@ -7,6 +7,7 @@ import { FIRMWARE_SPECS, runScenarioHeadless } from '../../lib/simulator/specs';
 import { parseLine } from '../../lib/protocol';
 import { validateSubmission } from '../../lib/traceValidator';
 import { Modal } from '../../components/ui';
+import { SEED } from '../../data/sketches';
 
 const emptyExpected: ExpectedEvents = {
   requiredEvents: [{ event: 'BOOT' }],
@@ -208,6 +209,7 @@ export default function CurriculumManager() {
   }, []);
   const [editLesson, setEditLesson] = useState<Lesson | null>(null);
   const [editModule, setEditModule] = useState<Module | null>(null);
+  const [syncing, setSyncing] = useState(false);
   if (!data) return <div className="text-slate-400">Loading…</div>;
 
   const newLesson = (module_id: string): Lesson => {
@@ -230,10 +232,46 @@ export default function CurriculumManager() {
     };
   };
 
+  const seededIds = new Set(SEED.lessons.map((l) => l.id));
+  const missingSeed = SEED.lessons.filter((l) => !data.lessons.some((x) => x.id === l.id)).length;
+
+  /** Upserts the bundled seed curriculum (modules + lessons built from /firmware) into the store.
+   *  Keeps each existing lesson's "solution released" setting; never touches submissions. */
+  const syncSeed = async () => {
+    const msg = missingSeed
+      ? `Load ${missingSeed} missing seed lesson(s) and refresh the 5 seed modules from the bundled firmware?`
+      : 'Overwrite the 8 seed lessons (sketches, notes, rubrics) with the versions bundled in this app build? Lessons you created yourself and all submissions are kept.';
+    if (!confirm(msg)) return;
+    setSyncing(true);
+    try {
+      for (const m of SEED.modules) await store.upsertModule(m);
+      for (const l of SEED.lessons) {
+        const existing = data.lessons.find((x) => x.id === l.id);
+        await store.upsertLesson({ ...l, solution_visible: existing?.solution_visible ?? l.solution_visible });
+      }
+      reload();
+    } catch (e) {
+      alert(`Sync failed: ${(e as Error).message}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {missingSeed > 0 && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
+          {missingSeed} of the {seededIds.size} seed lessons are not in the database yet.{' '}
+          <button className="btn-primary ml-2 px-2 py-1 text-xs" disabled={syncing} onClick={syncSeed}>
+            {syncing ? 'Loading…' : 'Load seed curriculum'}
+          </button>
+        </div>
+      )}
       <div className="flex items-center gap-2">
         <h1 className="mr-auto text-2xl font-semibold text-slate-100">Curriculum</h1>
+        <button className="btn-ghost" disabled={syncing} onClick={syncSeed} title="Re-sync the 5 modules / 8 labs from the firmware bundled in this build">
+          {syncing ? 'Syncing…' : '⟳ Sync seed curriculum'}
+        </button>
         <button className="btn-primary" onClick={() => setEditModule({ id: '', title: '', description: '', order_index: data.modules.length + 1, topic_tag: '' })}>
           + Module
         </button>
