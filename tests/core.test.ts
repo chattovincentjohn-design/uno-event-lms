@@ -143,3 +143,35 @@ describe('group grading', () => {
     expect(adj[2]).toBe('Ben,X,Team One,60,1/1,60,1 individually adjusted');
   });
 });
+
+describe('class roster import + matching', () => {
+  // Made-up names only: real class lists must never be committed to the repository.
+  const fixture = () => readFileSync(join(__dirname, 'fixtures', 'sample_groupings.txt'), 'utf8');
+  it('parses pasted groupings (headings, numbering, N/a, incomplete names)', async () => {
+    const { parseRoster } = await import('../src/lib/roster');
+    const { groups, warnings } = parseRoster(fixture());
+    expect(groups.map((g) => g.name)).toEqual(['Group 1', 'Group 2', 'Group 3', 'Group 4']);
+    expect(groups.map((g) => g.members.length)).toEqual([3, 3, 4, 3]);
+    expect(groups[0].members[0]).toEqual({ last_name: 'Dalisay', given_names: 'A.j.mae Ka-ay', note: null });
+    expect(groups[1].members[2].given_names).toBe('Ramon'); // "N/a" dropped
+    expect(groups[2].members[2].last_name).toBe('Dela Rosa'); // multi-word surname
+    expect(groups[3].members[2]).toEqual({ last_name: 'Mangubat', given_names: '', note: 'name incomplete' });
+    expect(warnings.some((w) => w.includes('Mangubat'))).toBe(true);
+  });
+  it('matches sign-up names conservatively', async () => {
+    const { parseRoster, findMatches } = await import('../src/lib/roster');
+    const { groups } = parseRoster(fixture());
+    const roster = groups.flatMap((g, gi) => g.members.map((m, i) => ({ ...m, id: `${gi}-${i}`, student_id: null as string | null })));
+    const one = (name: string) => findMatches(roster, name).map((e) => `${e.last_name}, ${e.given_names}`);
+    expect(one('Andres Mabini')).toEqual(['Mabini, Andres Lopez']); // siblings kept apart
+    expect(one('Apolinario L. Mabini')).toEqual(['Mabini, Apolinario Lopez']);
+    expect(one('Marisol Magbanua')).toEqual(['Magbanua, Marisol Lim']);
+    expect(one('Nina Castaneda')).toEqual(['Castañeda, Niña Grace Tan']); // ñ typed as n
+    expect(one('ajmae dalisay')).toEqual(['Dalisay, A.j.mae Ka-ay']); // dotted given name
+    expect(one('Paolo Dela Rosa')).toEqual(['Dela Rosa, Paolo Cruz']); // multi-word surname
+    expect(one('Paolo Rosa')).toHaveLength(0); // surname incomplete -> no match
+    expect(one('Anne Villareal')).toHaveLength(2); // ambiguous -> not auto-linked
+    expect(one('Mabini')).toHaveLength(0); // surname only -> no match
+    expect(one('Jose Mangubat')).toHaveLength(0); // incomplete entry never auto-matches
+  });
+});

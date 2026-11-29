@@ -1,4 +1,5 @@
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { ParsedGroup } from '../roster';
 
 export interface SignUpInput {
   email: string;
@@ -33,6 +34,16 @@ export interface DataStore {
   deleteGroup(id: string): Promise<void>;
   /** Instructor only: move a student into a group (or null = unassigned). */
   setStudentGroup(studentId: string, groupId: string | null): Promise<void>;
+  /** Instructor only: the class list (expected members) of every group. */
+  listRoster(): Promise<RosterEntry[]>;
+  /** Instructor only: creates missing groups (by name within the section) and adds their class-list entries.
+   *  Then links students who already signed up. Returns how many students were placed. */
+  importRoster(section: string, groups: ParsedGroup[]): Promise<{ groupsCreated: number; entriesAdded: number; studentsLinked: number }>;
+  /** Instructor only: link a class-list entry to a student account (puts the student in the entry's group), or unlink (null). */
+  linkRosterEntry(entryId: string, studentId: string | null): Promise<void>;
+  deleteRosterEntry(entryId: string): Promise<void>;
+  /** Instructor only: re-run automatic matching for students without a group. Returns how many were placed. */
+  linkRosterStudents(): Promise<number>;
   // ---- curriculum ----
   listModules(): Promise<Module[]>;
   listLessons(): Promise<Lesson[]>;

@@ -336,3 +336,103 @@ create policy member_scores_select on public.member_scores for select to authent
 drop policy if exists member_scores_write on public.member_scores;
 create policy member_scores_write on public.member_scores for all to authenticated
   using (public.is_instructor()) with check (public.is_instructor());
+
+-- ---------------------------------------------------------------- class roster (expected group members)
+-- The instructor imports a class list per group. When a student signs up, the matching entry
+-- (all surname words + at least one given-name word, exactly one candidate) is claimed and the
+-- student lands in that group. Only instructors can read the roster.
+create table if not exists public.roster_entries (
+  id           uuid primary key default gen_random_uuid(),
+  group_id     uuid not null references public.groups (id) on delete cascade,
+  last_name    text not null check (length(btrim(last_name)) > 0),
+  given_names  text not null default '',
+  note         text,
+  student_id   uuid unique references public.profiles (id) on delete set null,
+  created_at   timestamptz not null default now()
+);
+create index if not exists roster_entries_group_idx on public.roster_entries (group_id);
+alter table public.roster_entries enable row level security;
+revoke all on public.roster_entries from anon;
+drop policy if exists roster_instructor_all on public.roster_entries;
+create policy roster_instructor_all on public.roster_entries for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+-- Same normalisation as src/lib/roster.ts: lowercase, accents/ñ stripped, in-word punctuation removed.
+create or replace function public.name_tokens(s text) returns text[]
+language sql immutable set search_path = public as $$
+  select coalesce(array_remove(regexp_split_to_array(btrim(regexp_replace(regexp_replace(
+           lower(translate(coalesce(s, ''), 'ñÑáéíóúÁÉÍÓÚàèìòùäëïöüÄËÏÖÜ', 'nNaeiouAEIOUaeiouaeiouAEIOU')),
+           '[.''’-]', '', 'g'), '[^a-z0-9]+', ' ', 'g')), ' '), ''), '{}');
+$$;
+
+-- Places a student in their roster group when exactly one unclaimed entry matches their name.
+create or replace function public.claim_roster_entry(p_student uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_typed text[];
+  v_count int;
+  v_entry uuid;
+  v_group uuid;
+begin
+  select public.name_tokens(full_name) into v_typed from public.profiles where id = p_student and role = 'student' and group_id is null;
+  if v_typed is null or cardinality(v_typed) = 0 then return null; end if;
+  select count(*), (array_agg(r.id))[1], (array_agg(r.group_id))[1] into v_count, v_entry, v_group
+  from public.roster_entries r
+  where r.student_id is null
+    and cardinality(public.name_tokens(r.last_name)) > 0
+    and cardinality(public.name_tokens(r.given_names)) > 0
+    and public.name_tokens(r.last_name) <@ v_typed
+    and public.name_tokens(r.given_names) && v_typed;
+  if v_count <> 1 then return null; end if;
+  update public.roster_entries set student_id = p_student where id = v_entry and student_id is null;
+  perform set_config('app.roster_claim', 'on', true);
+  update public.profiles set group_id = v_group where id = p_student;
+  perform set_config('app.roster_claim', 'off', true);
+  return v_group;
+end $$;
+revoke execute on function public.claim_roster_entry(uuid) from public, anon, authenticated;
+
+-- Let the roster claim (and only it) place a not-yet-grouped student without instructor rights.
+create or replace function public.guard_profile_group() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.group_id is distinct from old.group_id and not public.is_instructor()
+     and not (current_setting('app.roster_claim', true) = 'on' and old.group_id is null
+              and exists (select 1 from public.roster_entries r where r.student_id = new.id and r.group_id = new.group_id)) then
+    raise exception 'Only instructors can change lab groups' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, full_name, section, role)
+  values (new.id,
+          coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)),
+          nullif(new.raw_user_meta_data ->> 'section', ''),
+          case when exists (select 1 from public.instructor_emails where email = lower(new.email))
+               then 'instructor'::public.user_role else 'student'::public.user_role end)
+  on conflict (id) do nothing;
+  perform public.claim_roster_entry(new.id);
+  return new;
+end $$;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+
+-- Instructor action: run the roster match for every student who already signed up but has no group.
+create or replace function public.link_roster_students() returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  n int := 0;
+  r record;
+begin
+  if not public.is_instructor() then
+    raise exception 'Only instructors can link roster students' using errcode = '42501';
+  end if;
+  for r in select id from public.profiles where role = 'student' and group_id is null order by created_at loop
+    if public.claim_roster_entry(r.id) is not null then n := n + 1; end if;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.link_roster_students() from public, anon;
+grant execute on function public.link_roster_students() to authenticated;

@@ -1,4 +1,5 @@
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import { findMatches, type ParsedGroup } from '../roster';
 import { SEED } from '../../data/sketches';
 import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
 import type { DataStore, SignUpInput } from './types';
@@ -34,6 +35,7 @@ interface DB {
   profiles: Profile[];
   groups: Group[];
   member_scores: MemberScore[];
+  roster: RosterEntry[];
   modules: Module[];
   lessons: Lesson[];
   submissions: Submission[];
@@ -54,6 +56,7 @@ function seed(): DB {
     profiles,
     groups,
     member_scores: [],
+    roster: [],
     modules: SEED.modules,
     lessons: SEED.lessons,
     submissions: demoSubmissions(SEED.lessons, profiles, groups),
@@ -87,7 +90,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [] };
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], roster: parsed.roster ?? [] };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -129,6 +132,7 @@ export class LocalStore implements DataStore {
   async signUp(input: SignUpInput) {
     const p: Profile = { id: uid(), full_name: input.full_name, section: input.section || null, role: 'student', group_id: null, created_at: new Date().toISOString() };
     this.db.profiles.push(p);
+    this.claimRoster(p.id);
     this.persist();
     return this.signIn(p.id);
   }
@@ -175,10 +179,75 @@ export class LocalStore implements DataStore {
   }
   async deleteGroup(id: string) {
     this.db.groups = this.db.groups.filter((g) => g.id !== id);
+    this.db.roster = this.db.roster.filter((r) => r.group_id !== id);
     this.db.profiles = this.db.profiles.map((p) => (p.group_id === id ? { ...p, group_id: null } : p));
     this.db.submissions = this.db.submissions.map((s) => (s.group_id === id ? { ...s, group_id: null } : s));
     this.persist();
     this.broadcast({ type: 'curriculum' });
+  }
+  /** Same rule as the SQL trigger: place the student when exactly one unclaimed entry matches. */
+  private claimRoster(studentId: string): boolean {
+    const p = this.db.profiles.find((x) => x.id === studentId);
+    if (!p || p.role !== 'student' || p.group_id) return false;
+    const m = findMatches(this.db.roster, p.full_name);
+    if (m.length !== 1) return false;
+    m[0].student_id = p.id;
+    p.group_id = m[0].group_id;
+    return true;
+  }
+  private requireInstructor() {
+    if (this.me()?.role !== 'instructor') throw new Error('Only instructors can manage class lists.');
+  }
+  async listRoster() {
+    this.requireInstructor();
+    return [...this.db.roster];
+  }
+  async importRoster(section: string, groups: ParsedGroup[]) {
+    this.requireInstructor();
+    const sec = section.trim() || null;
+    let groupsCreated = 0;
+    let entriesAdded = 0;
+    for (const g of groups) {
+      let group = this.db.groups.find((x) => x.name.trim().toLowerCase() === g.name.toLowerCase() && (x.section ?? null) === sec);
+      if (!group) {
+        group = { id: uid(), name: g.name, section: sec, created_at: new Date().toISOString() };
+        this.db.groups.push(group);
+        groupsCreated++;
+      }
+      for (const m of g.members) {
+        this.db.roster.push({ id: uid(), group_id: group.id, last_name: m.last_name, given_names: m.given_names, note: m.note, student_id: null, created_at: new Date().toISOString() });
+        entriesAdded++;
+      }
+    }
+    const studentsLinked = this.db.profiles.filter((p) => this.claimRoster(p.id)).length;
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+    return { groupsCreated, entriesAdded, studentsLinked };
+  }
+  async linkRosterEntry(entryId: string, studentId: string | null) {
+    this.requireInstructor();
+    const entry = this.db.roster.find((r) => r.id === entryId);
+    if (!entry) throw new Error('Class-list entry not found.');
+    if (studentId) {
+      this.db.roster.forEach((r) => r.student_id === studentId && (r.student_id = null));
+      entry.student_id = studentId;
+      this.db.profiles = this.db.profiles.map((p) => (p.id === studentId ? { ...p, group_id: entry.group_id } : p));
+    } else entry.student_id = null;
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async deleteRosterEntry(entryId: string) {
+    this.requireInstructor();
+    this.db.roster = this.db.roster.filter((r) => r.id !== entryId);
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+  }
+  async linkRosterStudents() {
+    this.requireInstructor();
+    const n = this.db.profiles.filter((p) => this.claimRoster(p.id)).length;
+    this.persist();
+    this.broadcast({ type: 'curriculum' });
+    return n;
   }
   async setStudentGroup(studentId: string, groupId: string | null) {
     this.db.profiles = this.db.profiles.map((p) => (p.id === studentId ? { ...p, group_id: groupId } : p));

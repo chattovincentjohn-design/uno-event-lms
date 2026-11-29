@@ -206,6 +206,17 @@ export interface EventLog {
 }
 
 export type NewEventLog = Omit<EventLog, 'id'>;
+/** Expected group member from the instructor's class list; linked to an account once the student signs up. */
+export interface RosterEntry {
+  id: string;
+  group_id: string;
+  last_name: string;
+  given_names: string;
+  note: string | null;
+  student_id: string | null;
+  created_at: string;
+}
+
 /** Optional per-member override of a group submission's grade (instructor only). */
 export interface MemberScore {
   submission_id: string;

@@ -23,6 +23,9 @@ With no Supabase keys the app runs in **local demo mode**: localStorage for data
 ## Lab groups
 All labs are group work. Instructors create groups and assign students under **Groups**. Any member can submit for the group; every member sees the group's submissions and feedback; the grade counts for every member (the Grades CSV has one row per student with their group). In the review dialog you can optionally give one member an **individual score** (e.g. absent during the lab); it replaces the group grade for that member only, and each student sees only their own adjustment. Students cannot change groups; the database enforces this, and a student without a group cannot submit.
 
+### Class lists (rosters)
+On **Groups → Import class list**, paste a section's groupings (`Group N` headings, one `Surname, Given names` per line). Groups are created and each student is placed in their group **automatically when they sign up** with a matching name (all surname words + at least one given name; only when exactly one name fits). Anyone not matched (nicknames, typos, same names) appears with a one-click **Link** suggestion. Class lists are visible only to instructors and are stored only in the database. Never commit real class lists to this repository.
+
 ## Scripts
 | Command | What it does |
 |---|---|

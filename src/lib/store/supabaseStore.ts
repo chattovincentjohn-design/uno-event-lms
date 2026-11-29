@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, Submission } from '../../types/db';
+import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { ParsedGroup } from '../roster';
 import type { DataStore, SignUpInput } from './types';
 
 /**
@@ -122,6 +123,48 @@ export class SupabaseStore implements DataStore {
   }
   async deleteGroup(id: string) {
     await this.rows(this.sb.from('groups').delete().eq('id', id));
+  }
+  listRoster() {
+    return this.rows<RosterEntry[]>(this.sb.from('roster_entries').select('*').order('created_at'));
+  }
+  async importRoster(section: string, groups: ParsedGroup[]) {
+    const existing = await this.listGroups();
+    const sec = section.trim() || null;
+    let groupsCreated = 0;
+    let entriesAdded = 0;
+    for (const g of groups) {
+      let group = existing.find((x) => x.name.trim().toLowerCase() === g.name.toLowerCase() && (x.section ?? null) === sec);
+      if (!group) {
+        group = await this.upsertGroup({ id: '', name: g.name, section: sec, created_at: '' });
+        groupsCreated++;
+      }
+      if (g.members.length) {
+        await this.rows(this.sb.from('roster_entries').insert(g.members.map((m) => ({ group_id: group!.id, last_name: m.last_name, given_names: m.given_names, note: m.note }))));
+        entriesAdded += g.members.length;
+      }
+    }
+    const studentsLinked = await this.linkRosterStudents();
+    return { groupsCreated, entriesAdded, studentsLinked };
+  }
+  async linkRosterEntry(entryId: string, studentId: string | null) {
+    const [entry] = await this.rows<RosterEntry[]>(this.sb.from('roster_entries').select('*').eq('id', entryId));
+    if (!entry) throw new Error('Class-list entry not found.');
+    if (studentId) {
+      // a student can only be linked to one entry: release any previous one first
+      await this.rows(this.sb.from('roster_entries').update({ student_id: null }).eq('student_id', studentId));
+      await this.rows(this.sb.from('roster_entries').update({ student_id: studentId }).eq('id', entryId));
+      await this.setStudentGroup(studentId, entry.group_id);
+    } else {
+      await this.rows(this.sb.from('roster_entries').update({ student_id: null }).eq('id', entryId));
+    }
+  }
+  async deleteRosterEntry(entryId: string) {
+    await this.rows(this.sb.from('roster_entries').delete().eq('id', entryId));
+  }
+  async linkRosterStudents() {
+    const { data, error } = await this.sb.rpc('link_roster_students');
+    if (error) throw error;
+    return Number(data) || 0;
   }
   async setStudentGroup(studentId: string, groupId: string | null) {
     await this.rows(this.sb.from('profiles').update({ group_id: groupId }).eq('id', studentId).select('id').single());
