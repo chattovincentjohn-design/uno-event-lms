@@ -206,3 +206,12 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.submissions;
 exception when duplicate_object then null; end $$;
+
+-- ---------------------------------------------------------------- function privileges
+-- Trigger functions are not API endpoints (EXECUTE is only checked at CREATE TRIGGER time).
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+revoke execute on function public.guard_submission_insert() from public, anon, authenticated;
+revoke execute on function public.prune_event_logs() from public, anon, authenticated;
+-- is_instructor() is used inside RLS policies, so signed-in users must be able to run it.
+revoke execute on function public.is_instructor() from public, anon;
+grant execute on function public.is_instructor() to authenticated;
