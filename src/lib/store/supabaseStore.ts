@@ -61,7 +61,9 @@ export class SupabaseStore implements DataStore {
     const redirectTo = `${window.location.origin}${window.location.pathname}?reset=1`;
     const { error } = await this.sb.auth.resetPasswordForEmail(email.trim(), { redirectTo });
     if (error) {
-      if (/rate limit|security purposes|seconds/i.test(error.message)) throw new Error(`Too many requests. ${error.message}`);
+      if (/email rate limit/i.test(error.message))
+        throw new Error('Email limit reached: the class email service has sent its maximum for this hour. Please try again in about an hour, or ask your instructor to reset your password.');
+      if (/security purposes|seconds/i.test(error.message)) throw new Error(`Please wait a minute before requesting another link. (${error.message})`);
       throw new Error(error.message);
     }
   }
