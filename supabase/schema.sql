@@ -404,6 +404,10 @@ revoke execute on function public.claim_roster_entry(uuid) from public, anon, au
 create or replace function public.guard_profile_group() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  -- Direct database sessions (SQL editor, migrations, admin tools) carry no API JWT and are trusted.
+  if coalesce(current_setting('request.jwt.claims', true), '') = '' then
+    return new;
+  end if;
   if new.group_id is distinct from old.group_id and not public.is_instructor()
      and not (current_setting('app.roster_claim', true) = 'on' and old.group_id is null
               and exists (select 1 from public.roster_entries r where r.student_id = new.id and r.group_id = new.group_id)) then
