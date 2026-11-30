@@ -529,3 +529,37 @@ begin
   return new;
 end $$;
 revoke execute on function public.guard_submission_insert() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------- class activities (simple group grading)
+-- The instructor records one score per group per activity; every member of the group gets that score.
+create table if not exists public.activities (
+  id          uuid primary key default gen_random_uuid(),
+  title       text not null check (length(btrim(title)) > 0),
+  max_score   numeric(6,2) not null default 100 check (max_score > 0),
+  created_at  timestamptz not null default now()
+);
+create table if not exists public.activity_scores (
+  activity_id uuid not null references public.activities (id) on delete cascade,
+  group_id    uuid not null references public.groups (id) on delete cascade,
+  score       numeric(6,2) not null check (score >= 0),
+  remarks     text,
+  updated_at  timestamptz not null default now(),
+  primary key (activity_id, group_id)
+);
+create index if not exists activity_scores_group_idx on public.activity_scores (group_id);
+alter table public.activities enable row level security;
+alter table public.activity_scores enable row level security;
+revoke all on public.activities from anon;
+revoke all on public.activity_scores from anon;
+drop policy if exists activities_select on public.activities;
+create policy activities_select on public.activities for select to authenticated using (true);
+drop policy if exists activities_write on public.activities;
+create policy activities_write on public.activities for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+-- Students can read their own group's scores; only instructors write.
+drop policy if exists activity_scores_select on public.activity_scores;
+create policy activity_scores_select on public.activity_scores for select to authenticated
+  using (public.is_instructor() or group_id = public.my_group_id());
+drop policy if exists activity_scores_write on public.activity_scores;
+create policy activity_scores_write on public.activity_scores for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());

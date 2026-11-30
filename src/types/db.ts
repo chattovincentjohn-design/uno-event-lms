@@ -234,4 +234,21 @@ export interface MemberScore {
   updated_at: string;
 }
 
+/** A class activity graded per group (e.g. "Lab 3 output"). */
+export interface Activity {
+  id: string;
+  title: string;
+  max_score: number;
+  created_at: string;
+}
+
+/** One score per group per activity; every member of the group receives it. */
+export interface ActivityScore {
+  activity_id: string;
+  group_id: string;
+  score: number;
+  remarks: string | null;
+  updated_at: string;
+}
+
 export type NewSubmission = Omit<Submission, 'id' | 'instructor_score' | 'instructor_feedback' | 'graded_at'>;

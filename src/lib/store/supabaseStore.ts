@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import { sampleEmail, type ParsedGroup } from '../roster';
 import type { DataStore, SignUpInput } from './types';
 
@@ -238,6 +238,34 @@ export class SupabaseStore implements DataStore {
     }
     return data as Submission;
   }
+  async listActivities() {
+    const rows = await this.rows<Activity[]>(this.sb.from('activities').select('*').order('created_at'));
+    return rows.map((a) => ({ ...a, max_score: Number(a.max_score) }));
+  }
+  async upsertActivity(a: { id?: string; title: string; max_score: number }) {
+    if (!a.title.trim()) throw new Error('Activity title is required.');
+    if (!(a.max_score > 0)) throw new Error('Maximum score must be more than 0.');
+    const row = { title: a.title.trim(), max_score: a.max_score, ...(a.id ? { id: a.id } : {}) };
+    const saved = await this.rows<Activity>(this.sb.from('activities').upsert(row).select().single());
+    return { ...saved, max_score: Number(saved.max_score) };
+  }
+  async deleteActivity(id: string) {
+    await this.rows(this.sb.from('activities').delete().eq('id', id));
+  }
+  async listActivityScores() {
+    const rows = await this.rows<ActivityScore[]>(this.sb.from('activity_scores').select('*'));
+    return rows.map((r) => ({ ...r, score: Number(r.score) }));
+  }
+  async setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null) {
+    if (score === null) {
+      await this.rows(this.sb.from('activity_scores').delete().eq('activity_id', activityId).eq('group_id', groupId));
+      return;
+    }
+    await this.rows(
+      this.sb.from('activity_scores').upsert({ activity_id: activityId, group_id: groupId, score, remarks: remarks || null, updated_at: new Date().toISOString() }),
+    );
+  }
+
   listMemberScores(submissionId?: string) {
     let q = this.sb.from('member_scores').select('*');
     if (submissionId) q = q.eq('submission_id', submissionId);

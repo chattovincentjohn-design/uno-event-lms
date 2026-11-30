@@ -10,6 +10,7 @@ export default function Layout() {
       ? [
           ['/instructor', 'Dashboard'],
           ['/instructor/groups', 'Groups'],
+          ['/instructor/activity', 'Class Activity'],
           ['/instructor/submissions', 'Submissions'],
           ['/instructor/telemetry', 'Live Telemetry'],
           ['/instructor/curriculum', 'Curriculum'],

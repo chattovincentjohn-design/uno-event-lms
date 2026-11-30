@@ -1,0 +1,384 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useAsync } from '../../hooks/useAsync';
+import { store } from '../../lib/store';
+import { displayName } from '../../lib/roster';
+import { downloadText, toCsv } from '../../lib/csv';
+import { Empty } from '../../components/ui';
+import type { ActivityScore, Group } from '../../types/db';
+
+interface Member {
+  key: string;
+  name: string;
+  email: string | null;
+  rep: boolean;
+}
+
+const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, ''));
+const pct = (score: number, max: number) => (max > 0 ? Math.round((score / max) * 100) : 0);
+const pctColor = (p: number) => (p >= 90 ? 'text-emerald-300' : p >= 75 ? 'text-lime-300' : p >= 60 ? 'text-amber-300' : 'text-rose-300');
+const byGroup = (a: Group, b: Group) => (a.section ?? '').localeCompare(b.section ?? '') || a.name.localeCompare(b.name, undefined, { numeric: true });
+
+/**
+ * Simple class activity grading: the instructor types one score per group for an activity,
+ * and every member of the group automatically receives that same score.
+ */
+export default function ClassActivity() {
+  const [data, error, reload] = useAsync(async () => {
+    const [groups, roster, profiles, activities, scores] = await Promise.all([
+      store.listGroups(),
+      store.listRoster(),
+      store.listProfiles(),
+      store.listActivities(),
+      store.listActivityScores(),
+    ]);
+    return { groups, roster, students: profiles.filter((p) => p.role === 'student'), activities, scores };
+  }, []);
+  useEffect(() => store.subscribeSubmissions(reload), [reload]);
+
+  const [section, setSection] = useState('');
+  const [activityId, setActivityId] = useState('');
+  const [tab, setTab] = useState<'enter' | 'grades'>('enter');
+  const [newTitle, setNewTitle] = useState('');
+  const [newMax, setNewMax] = useState('100');
+  const [draft, setDraft] = useState<Record<string, { score: string; remarks: string }>>({});
+  const [saved, setSaved] = useState<Record<string, 'ok' | 'saving' | string>>({});
+  const [err, setErr] = useState<string | null>(null);
+
+  const sections = useMemo(() => [...new Set((data?.groups ?? []).map((g) => g.section ?? ''))].filter(Boolean).sort(), [data]);
+  useEffect(() => {
+    if (!section && sections.length) setSection(sections[0]);
+  }, [sections, section]);
+
+  if (error) return <div className="rounded-lg border border-rose-700/50 bg-rose-950/50 p-3 text-sm text-rose-200">Could not load: {error.message}</div>;
+  if (!data) return <div className="text-slate-400">Loading class activity…</div>;
+
+  const groups = data.groups.filter((g) => section === 'ALL' || (g.section ?? '') === section).sort(byGroup);
+  // The picked activity, or the newest one. (A just-added activity is picked once the reload brings it in.)
+  const activity = data.activities.find((a) => a.id === activityId) ?? data.activities.at(-1) ?? null;
+  const aid = activity?.id ?? '';
+  const scoreOf = (aid: string, gid: string): ActivityScore | undefined => data.scores.find((s) => s.activity_id === aid && s.group_id === gid);
+
+  const membersOf = (gid: string): Member[] => {
+    const fromList = data.roster
+      .filter((r) => r.group_id === gid)
+      .sort((a, b) => a.position - b.position)
+      .map((r) => ({ key: r.id, name: displayName(r), email: r.email, rep: r.is_representative }));
+    const linked = new Set(data.roster.map((r) => r.student_id).filter(Boolean));
+    const extra = data.students
+      .filter((s) => s.group_id === gid && !linked.has(s.id))
+      .map((s) => ({ key: s.id, name: s.full_name, email: null, rep: false }));
+    return [...fromList, ...extra];
+  };
+
+  const keyOf = (gid: string) => `${aid}:${gid}`;
+  const valueOf = (gid: string) => {
+    const d = draft[keyOf(gid)];
+    if (d) return d;
+    const s = activity ? scoreOf(activity.id, gid) : undefined;
+    return { score: s ? fmt(s.score) : '', remarks: s?.remarks ?? '' };
+  };
+
+  const save = async (gid: string) => {
+    if (!activity) return;
+    const k = keyOf(gid);
+    const d = draft[k];
+    if (!d) return;
+    const raw = d.score.trim();
+    const n = raw === '' ? null : Number(raw);
+    if (n !== null && (!Number.isFinite(n) || n < 0 || n > activity.max_score)) {
+      setSaved((x) => ({ ...x, [k]: `Enter 0–${fmt(activity.max_score)}` }));
+      return;
+    }
+    const prev = scoreOf(activity.id, gid);
+    if ((prev?.score ?? null) === n && (prev?.remarks ?? '') === d.remarks.trim()) {
+      setDraft(({ [k]: _drop, ...rest }) => rest);
+      return;
+    }
+    setSaved((x) => ({ ...x, [k]: 'saving' }));
+    try {
+      await store.setActivityScore(activity.id, gid, n, d.remarks.trim() || null);
+      setSaved((x) => ({ ...x, [k]: 'ok' }));
+      setDraft(({ [k]: _drop, ...rest }) => rest);
+      reload();
+    } catch (e) {
+      setSaved((x) => ({ ...x, [k]: (e as Error).message }));
+    }
+  };
+
+  const addActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    try {
+      const a = await store.upsertActivity({ title: newTitle, max_score: Number(newMax) });
+      setNewTitle('');
+      setActivityId(a.id);
+      setTab('enter');
+      reload();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const editActivity = async () => {
+    if (!activity) return;
+    const title = window.prompt('Activity title', activity.title);
+    if (title === null) return;
+    const max = window.prompt('Maximum score', fmt(activity.max_score));
+    if (max === null) return;
+    try {
+      await store.upsertActivity({ id: activity.id, title, max_score: Number(max) });
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const removeActivity = async () => {
+    if (!activity || !window.confirm(`Delete "${activity.title}" and all of its scores?`)) return;
+    await store.deleteActivity(activity.id);
+    setActivityId('');
+    reload();
+  };
+
+  // ---- student grade sheet (every member gets the group's score) ----
+  const sheet = groups.flatMap((g) =>
+    membersOf(g.id).map((m) => {
+      const cells = data.activities.map((a) => scoreOf(a.id, g.id)?.score ?? null);
+      const graded = data.activities.filter((_, i) => cells[i] !== null);
+      const total = cells.reduce<number>((t, c) => t + (c ?? 0), 0);
+      const max = graded.reduce((t, a) => t + a.max_score, 0);
+      return { group: g, member: m, cells, total, max };
+    }),
+  );
+
+  const exportCsv = () => {
+    const head = ['Section', 'Group', 'Student', 'Email', ...data.activities.map((a) => `${a.title} (/${fmt(a.max_score)})`), 'Total', 'Out of', 'Percent'];
+    const rows = sheet.map((r) => [
+      r.group.section ?? '',
+      r.group.name,
+      r.member.name,
+      r.member.email ?? '',
+      ...r.cells.map((c) => (c === null ? '' : fmt(c))),
+      fmt(r.total),
+      fmt(r.max),
+      r.max ? `${pct(r.total, r.max)}%` : '',
+    ]);
+    downloadText(`class-activity-${(section || 'all').replace(/\s+/g, '_')}.csv`, toCsv([head, ...rows]));
+  };
+
+  const graded = activity ? groups.filter((g) => scoreOf(activity.id, g.id)).length : 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-semibold text-slate-100">Class activity</h1>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <select className="input w-auto" aria-label="Section" value={section} onChange={(e) => setSection(e.target.value)}>
+            {sections.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+            <option value="ALL">All sections</option>
+          </select>
+          <button className="btn-ghost" onClick={exportCsv} disabled={!data.activities.length}>
+            ⬇ Grades CSV
+          </button>
+        </div>
+      </div>
+      <p className="text-sm text-slate-400">
+        Type one score per group. <b className="text-slate-200">Every member of the group automatically gets the same score.</b> Scores save when you press Enter or leave the box.
+      </p>
+
+      {/* activity picker */}
+      <div className="card flex flex-wrap items-end gap-3 p-4">
+        <div className="min-w-56 flex-1">
+          <label className="label" htmlFor="act">Activity</label>
+          <select id="act" className="input" value={aid} onChange={(e) => setActivityId(e.target.value)} disabled={!data.activities.length}>
+            {!data.activities.length && <option value="">No activities yet: add one →</option>}
+            {data.activities.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.title} (out of {fmt(a.max_score)})
+              </option>
+            ))}
+          </select>
+        </div>
+        {activity && (
+          <div className="flex gap-2">
+            <button className="btn-ghost" onClick={editActivity}>Edit</button>
+            <button className="btn-danger" onClick={removeActivity}>Delete</button>
+          </div>
+        )}
+        <form className="flex flex-wrap items-end gap-2 border-l border-slate-800 pl-3" onSubmit={addActivity}>
+          <div>
+            <label className="label" htmlFor="new-act">New activity</label>
+            <input id="new-act" className="input w-56" placeholder="e.g. Lab 3 output" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="new-max">Out of</label>
+            <input id="new-max" className="input w-20" type="number" min="1" step="any" value={newMax} onChange={(e) => setNewMax(e.target.value)} />
+          </div>
+          <button className="btn-primary" disabled={!newTitle.trim() || !(Number(newMax) > 0)}>+ Add</button>
+        </form>
+        {err && <div className="w-full text-sm text-rose-300">{err}</div>}
+      </div>
+
+      <div className="flex gap-1">
+        <button className={tab === 'enter' ? 'tab-active' : 'tab'} onClick={() => setTab('enter')}>Enter group scores</button>
+        <button className={tab === 'grades' ? 'tab-active' : 'tab'} onClick={() => setTab('grades')}>Student grades</button>
+      </div>
+
+      {tab === 'enter' &&
+        (!activity ? (
+          <Empty>Add an activity above (for example “Lab 3 output”, out of 50), then type each group's score.</Empty>
+        ) : !groups.length ? (
+          <Empty>No groups in this section.</Empty>
+        ) : (
+          <div className="card overflow-x-auto">
+            <div className="border-b border-slate-800 px-4 py-2 text-sm text-slate-400">
+              <b className="text-slate-200">{activity.title}</b> · out of {fmt(activity.max_score)} · {graded} of {groups.length} groups scored
+            </div>
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2">Group</th>
+                  <th className="px-2 py-2">Members (each gets the group score)</th>
+                  <th className="px-2 py-2">Score</th>
+                  <th className="px-2 py-2">Remarks</th>
+                  <th className="px-4 py-2 text-right">Grade</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((g) => {
+                  const v = valueOf(g.id);
+                  const st = saved[keyOf(g.id)];
+                  const n = v.score.trim() === '' ? null : Number(v.score);
+                  const ok = n !== null && Number.isFinite(n) && n >= 0 && n <= activity.max_score;
+                  const members = membersOf(g.id);
+                  const set = (patch: Partial<{ score: string; remarks: string }>) => {
+                    setDraft((x) => ({ ...x, [keyOf(g.id)]: { ...v, ...patch } }));
+                    setSaved((x) => ({ ...x, [keyOf(g.id)]: '' }));
+                  };
+                  return (
+                    <tr key={g.id} className="border-t border-slate-800 align-top">
+                      <td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-100">
+                        {g.name}
+                        {section === 'ALL' && <div className="text-xs font-normal text-slate-500">{g.section}</div>}
+                      </td>
+                      <td className="px-2 py-2.5 text-slate-300">
+                        {members.length ? (
+                          members.map((m) => (
+                            <span key={m.key} className="mr-3 inline-block whitespace-nowrap">
+                              {m.rep && <span className="text-amber-300" title="Representative">★ </span>}
+                              {m.name.split(',')[0]}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-500">no members</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            className={`input w-24 ${v.score && !ok ? 'border-rose-500' : ''}`}
+                            type="number"
+                            min="0"
+                            max={activity.max_score}
+                            step="any"
+                            inputMode="decimal"
+                            aria-label={`${g.name} score`}
+                            value={v.score}
+                            onChange={(e) => set({ score: e.target.value })}
+                            onBlur={() => save(g.id)}
+                            onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+                          />
+                          <span className="text-slate-500">/ {fmt(activity.max_score)}</span>
+                        </div>
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          className="input min-w-40"
+                          placeholder="optional"
+                          aria-label={`${g.name} remarks`}
+                          value={v.remarks}
+                          onChange={(e) => set({ remarks: e.target.value })}
+                          onBlur={() => save(g.id)}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                        {ok ? (
+                          <span className={`font-semibold ${pctColor(pct(n!, activity.max_score))}`}>{pct(n!, activity.max_score)}%</span>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                        <div className="text-xs">
+                          {st === 'saving' ? (
+                            <span className="text-slate-400">saving…</span>
+                          ) : st === 'ok' ? (
+                            <span className="text-emerald-400">✓ saved · {members.length} members</span>
+                          ) : st ? (
+                            <span className="text-rose-300">{st}</span>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
+
+      {tab === 'grades' &&
+        (!data.activities.length ? (
+          <Empty>No activities yet.</Empty>
+        ) : (
+          <div className="card overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2">Group</th>
+                  <th className="px-2 py-2">Student</th>
+                  {data.activities.map((a) => (
+                    <th key={a.id} className="px-2 py-2 text-right" title={a.title}>
+                      {a.title}
+                      <div className="font-normal normal-case text-slate-600">/ {fmt(a.max_score)}</div>
+                    </th>
+                  ))}
+                  <th className="px-4 py-2 text-right">Total</th>
+                  <th className="px-4 py-2 text-right">%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sheet.map((r, i) => {
+                  const first = i === 0 || sheet[i - 1].group.id !== r.group.id;
+                  return (
+                    <tr key={`${r.group.id}:${r.member.key}`} className={first ? 'border-t border-slate-700' : ''}>
+                      <td className="whitespace-nowrap px-4 py-1.5 text-slate-400">{first ? `${section === 'ALL' ? `${r.group.section} · ` : ''}${r.group.name}` : ''}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-slate-200">
+                        {r.member.rep && <span className="text-amber-300">★ </span>}
+                        {r.member.name}
+                      </td>
+                      {r.cells.map((c, j) => (
+                        <td key={data.activities[j].id} className="px-2 py-1.5 text-right tabular-nums text-slate-300">
+                          {c === null ? <span className="text-slate-600">—</span> : fmt(c)}
+                        </td>
+                      ))}
+                      <td className="whitespace-nowrap px-4 py-1.5 text-right tabular-nums text-slate-300">
+                        {r.max ? `${fmt(r.total)} / ${fmt(r.max)}` : '—'}
+                      </td>
+                      <td className={`px-4 py-1.5 text-right font-semibold tabular-nums ${r.max ? pctColor(pct(r.total, r.max)) : 'text-slate-600'}`}>
+                        {r.max ? `${pct(r.total, r.max)}%` : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="border-t border-slate-800 px-4 py-2 text-xs text-slate-500">
+              Total and % count only the activities that group has been scored on. “—” means not scored yet.
+            </p>
+          </div>
+        ))}
+    </div>
+  );
+}

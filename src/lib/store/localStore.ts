@@ -1,4 +1,4 @@
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import { findMatches, sampleEmail, type ParsedGroup } from '../roster';
 import { SEED } from '../../data/sketches';
 import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
@@ -35,6 +35,8 @@ interface DB {
   profiles: Profile[];
   groups: Group[];
   member_scores: MemberScore[];
+  activities: Activity[];
+  activity_scores: ActivityScore[];
   roster: RosterEntry[];
   modules: Module[];
   lessons: Lesson[];
@@ -56,6 +58,8 @@ function seed(): DB {
     profiles,
     groups,
     member_scores: [],
+    activities: [],
+    activity_scores: [],
     roster: [],
     modules: SEED.modules,
     lessons: SEED.lessons,
@@ -90,7 +94,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], activities: parsed.activities ?? [], activity_scores: parsed.activity_scores ?? [], roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -181,6 +185,7 @@ export class LocalStore implements DataStore {
   async deleteGroup(id: string) {
     this.db.groups = this.db.groups.filter((g) => g.id !== id);
     this.db.roster = this.db.roster.filter((r) => r.group_id !== id);
+    this.db.activity_scores = this.db.activity_scores.filter((x) => x.group_id !== id);
     this.db.profiles = this.db.profiles.map((p) => (p.group_id === id ? { ...p, group_id: null } : p));
     this.db.submissions = this.db.submissions.map((s) => (s.group_id === id ? { ...s, group_id: null } : s));
     this.persist();
@@ -348,6 +353,39 @@ export class LocalStore implements DataStore {
     this.broadcast({ type: 'submissions' });
     return row;
   }
+  async listActivities() {
+    return [...this.db.activities].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+  async upsertActivity(a: { id?: string; title: string; max_score: number }) {
+    this.requireInstructor();
+    if (!a.title.trim()) throw new Error('Activity title is required.');
+    if (!(a.max_score > 0)) throw new Error('Maximum score must be more than 0.');
+    const prev = this.db.activities.find((x) => x.id === a.id);
+    const next: Activity = { id: a.id || uid(), title: a.title.trim(), max_score: a.max_score, created_at: prev?.created_at ?? new Date().toISOString() };
+    this.db.activities = [...this.db.activities.filter((x) => x.id !== next.id), next];
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+    return next;
+  }
+  async deleteActivity(id: string) {
+    this.requireInstructor();
+    this.db.activities = this.db.activities.filter((x) => x.id !== id);
+    this.db.activity_scores = this.db.activity_scores.filter((x) => x.activity_id !== id);
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+  async listActivityScores() {
+    const me = this.me();
+    return this.db.activity_scores.filter((x) => me?.role === 'instructor' || x.group_id === me?.group_id);
+  }
+  async setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null) {
+    this.requireInstructor();
+    this.db.activity_scores = this.db.activity_scores.filter((x) => !(x.activity_id === activityId && x.group_id === groupId));
+    if (score !== null) this.db.activity_scores.push({ activity_id: activityId, group_id: groupId, score, remarks: remarks || null, updated_at: new Date().toISOString() });
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+
   async listMemberScores(submissionId?: string) {
     const me = this.me();
     return this.db.member_scores.filter((m) => (!submissionId || m.submission_id === submissionId) && (me?.role === 'instructor' || m.student_id === me?.id));

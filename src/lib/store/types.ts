@@ -1,4 +1,4 @@
-import type { EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import type { ParsedGroup } from '../roster';
 
 export interface SignUpInput {
@@ -65,6 +65,15 @@ export interface DataStore {
   listMemberScores(submissionId?: string): Promise<MemberScore[]>;
   /** Instructor only. score = null removes the member's override (they get the group grade again). */
   setMemberScore(submissionId: string, studentId: string, score: number | null, note: string | null): Promise<void>;
+  // ---- class activities (simple group grading) ----
+  listActivities(): Promise<Activity[]>;
+  /** Instructor only. Creates (no id) or updates an activity. */
+  upsertActivity(a: { id?: string; title: string; max_score: number }): Promise<Activity>;
+  deleteActivity(id: string): Promise<void>;
+  /** Instructors see every group's scores; students only their own group's. */
+  listActivityScores(): Promise<ActivityScore[]>;
+  /** Instructor only. score = null clears the group's score. */
+  setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null): Promise<void>;
   // ---- telemetry ----
   insertEventLogs(rows: NewEventLog[]): Promise<void>;
   listRecentEventLogs(limit: number): Promise<EventLog[]>;
