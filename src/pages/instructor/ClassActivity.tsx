@@ -339,8 +339,12 @@ export default function ClassActivity() {
                   <th className="px-4 py-2">Group</th>
                   <th className="px-2 py-2">Student</th>
                   {data.activities.map((a) => (
-                    <th key={a.id} className="px-2 py-2 text-right" title={a.title}>
-                      {a.title}
+                    <th key={a.id} className="px-2 py-2 text-right align-bottom" title={`${a.title} (out of ${fmt(a.max_score)})`}>
+                      {/* "Project 7 · RGB LED" → "Project 7" on top, the name below in small text */}
+                      <div className="whitespace-nowrap">{a.title.split(' · ')[0]}</div>
+                      {a.title.includes(' · ') && (
+                        <div className="ml-auto max-w-28 text-[10px] font-normal normal-case leading-tight tracking-normal text-slate-500">{a.title.split(' · ').slice(1).join(' · ')}</div>
+                      )}
                       <div className="font-normal normal-case text-slate-600">/ {fmt(a.max_score)}</div>
                     </th>
                   ))}
