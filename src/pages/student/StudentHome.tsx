@@ -5,6 +5,7 @@ import { store } from '../../lib/store';
 import { bestByOwnerLesson, finalScore, ownerForStudent } from '../../lib/grading';
 import { loadMyScores, loadTeam, loadTeamSubmissions } from '../../lib/team';
 import TeamCard from '../../components/TeamCard';
+import MyActivityScores from '../../components/MyActivityScores';
 import { KIT_PROJECT_TITLES } from '../../data/curriculum';
 import { ScoreBadge, StatusPill } from '../../components/ui';
 
@@ -40,6 +41,8 @@ export default function StudentHome() {
         </div>
         </div>
       </div>
+
+      <MyActivityScores group={data.team.group} />
 
       {data.modules.map((m, mi) => {
         const ls = data.lessons.filter((l) => l.module_id === m.id).sort((a, b) => a.order_index - b.order_index);
