@@ -7,19 +7,22 @@ const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).repla
 const pctColor = (p: number) => (p >= 90 ? 'text-emerald-300' : p >= 75 ? 'text-lime-300' : p >= 60 ? 'text-amber-300' : 'text-rose-300');
 
 /** Student view of the instructor's class-activity scores. The group's score is every member's score. */
-export default function MyActivityScores({ group }: { group: Group | null }) {
+export default function MyActivityScores({ group, refresh = 0 }: { group: Group | null; refresh?: number }) {
   const [data, error] = useAsync(async () => {
-    const [activities, scores] = await Promise.all([store.listActivities(), store.listActivityScores()]);
-    return { activities, scores: scores.filter((s) => s.group_id === group?.id) };
-  }, [group?.id]);
+    const [activities, scores, answers] = await Promise.all([store.listActivities(), store.listActivityScores(), store.listTriviaAnswers()]);
+    return { activities, scores: scores.filter((s) => s.group_id === group?.id), answers: answers.filter((a) => a.group_id === group?.id) };
+  }, [group?.id, refresh]);
 
   if (!group) return null;
   if (error) return <div className="card p-4 text-sm text-rose-300">Could not load your activity scores: {error.message}</div>;
   if (!data) return <div className="card p-4 text-sm text-slate-400">Loading activity scores…</div>;
 
-  const rows = data.activities.map((a) => ({ a, s: data.scores.find((x) => x.activity_id === a.id) ?? null }));
-  const graded = rows.filter((r) => r.s);
-  const total = graded.reduce((t, r) => t + r.s!.score, 0);
+  const rows = data.activities.map((a) => {
+    const mine = data.answers.filter((x) => x.activity_id === a.id);
+    return { a, s: data.scores.find((x) => x.activity_id === a.id) ?? null, bonus: mine.reduce((t, x) => t + x.points, 0), answered: mine.length > 0 };
+  });
+  const graded = rows.filter((r) => r.s || r.answered);
+  const total = graded.reduce((t, r) => t + (r.s?.score ?? 0) + r.bonus, 0);
   const max = graded.reduce((t, r) => t + r.a.max_score, 0);
   const overall = max ? Math.round((total / max) * 100) : null;
 
@@ -46,13 +49,14 @@ export default function MyActivityScores({ group }: { group: Group | null }) {
               <th className="py-1.5 pr-2">Activity</th>
               <th className="px-2 py-1.5">Finished</th>
               <th className="px-2 py-1.5 text-right">Score</th>
+              <th className="px-2 py-1.5 text-right">Trivia</th>
               <th className="px-2 py-1.5 text-right">%</th>
               <th className="py-1.5 pl-3">Remarks</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ a, s }) => {
-              const p = s ? Math.round((s.score / a.max_score) * 100) : null;
+            {rows.map(({ a, s, bonus, answered }) => {
+              const p = s || answered ? Math.round((((s?.score ?? 0) + bonus) / a.max_score) * 100) : null;
               return (
                 <tr key={a.id} className="border-t border-slate-800">
                   <td className="py-2 pr-2 text-slate-200">{a.title}</td>
@@ -61,6 +65,9 @@ export default function MyActivityScores({ group }: { group: Group | null }) {
                   </td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-slate-300">
                     {s ? `${fmt(s.score)} / ${fmt(a.max_score)}` : <span className="text-slate-500">not graded yet</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                    {answered ? <span className="font-semibold text-emerald-300">+{fmt(bonus)}</span> : <span className="text-slate-600">—</span>}
                   </td>
                   <td className={`px-2 py-2 text-right font-semibold tabular-nums ${p === null ? 'text-slate-600' : pctColor(p)}`}>{p === null ? '—' : `${p}%`}</td>
                   <td className="py-2 pl-3 text-slate-400">{s?.remarks ?? ''}</td>

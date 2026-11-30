@@ -5,6 +5,7 @@ import { displayName } from '../../lib/roster';
 import { downloadText, toCsv } from '../../lib/csv';
 import { Empty } from '../../components/ui';
 import { ordinal, rankScore } from '../../lib/ranking';
+import TriviaManager from '../../components/TriviaManager';
 import type { ActivityScore, Group } from '../../types/db';
 
 interface Member {
@@ -25,20 +26,22 @@ const byGroup = (a: Group, b: Group) => (a.section ?? '').localeCompare(b.sectio
  */
 export default function ClassActivity() {
   const [data, error, reload] = useAsync(async () => {
-    const [groups, roster, profiles, activities, scores] = await Promise.all([
+    const [groups, roster, profiles, activities, scores, questions, answers] = await Promise.all([
       store.listGroups(),
       store.listRoster(),
       store.listProfiles(),
       store.listActivities(),
       store.listActivityScores(),
+      store.listTriviaQuestions(),
+      store.listTriviaAnswers(),
     ]);
-    return { groups, roster, students: profiles.filter((p) => p.role === 'student'), activities, scores };
+    return { groups, roster, students: profiles.filter((p) => p.role === 'student'), activities, scores, questions, answers };
   }, []);
   useEffect(() => store.subscribeSubmissions(reload), [reload]);
 
   const [section, setSection] = useState('');
   const [activityId, setActivityId] = useState('');
-  const [tab, setTab] = useState<'enter' | 'grades'>('enter');
+  const [tab, setTab] = useState<'enter' | 'trivia' | 'grades'>('enter');
   const [newTitle, setNewTitle] = useState('');
   const [newMax, setNewMax] = useState('100');
   const [draft, setDraft] = useState<Record<string, { score: string; remarks: string }>>({});
@@ -189,20 +192,30 @@ export default function ClassActivity() {
   };
   const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 
-  // ---- student grade sheet (every member gets the group's score) ----
+  // ---- trivia bonus (added on top of the activity score) ----
+  const triviaOf = (aid: string, gid: string) => {
+    const mine = data.answers.filter((a) => a.activity_id === aid && a.group_id === gid);
+    return { points: mine.reduce((t, a) => t + a.points, 0), right: mine.filter((a) => a.correct).length, answered: mine.length };
+  };
+  const questionCount = (aid: string) => data.questions.filter((q) => q.activity_id === aid).length;
+
+  // ---- student grade sheet (every member gets the group's score + trivia bonus) ----
   const sheet = groups.flatMap((g) =>
     membersOf(g.id).map((m) => {
-      const cells = data.activities.map((a) => scoreOf(a.id, g.id)?.score ?? null);
+      const base = data.activities.map((a) => scoreOf(a.id, g.id)?.score ?? null);
+      const bonus = data.activities.map((a) => triviaOf(a.id, g.id));
+      const cells = base.map((b, i) => (b === null && !bonus[i].answered ? null : (b ?? 0) + bonus[i].points));
       const ranks = data.activities.map((a) => scoreOf(a.id, g.id)?.rank ?? null);
       const graded = data.activities.filter((_, i) => cells[i] !== null);
       const total = cells.reduce<number>((t, c) => t + (c ?? 0), 0);
       const max = graded.reduce((t, a) => t + a.max_score, 0);
-      return { group: g, member: m, cells, ranks, total, max };
+      const bonusTotal = bonus.reduce((t, b) => t + b.points, 0);
+      return { group: g, member: m, cells, bonus: bonus.map((b) => b.points), ranks, total, max, bonusTotal };
     }),
   );
 
   const exportCsv = () => {
-    const head = ['Section', 'Group', 'Student', 'Email', ...data.activities.map((a) => `${a.title} (/${fmt(a.max_score)})`), 'Total', 'Out of', 'Percent'];
+    const head = ['Section', 'Group', 'Student', 'Email', ...data.activities.map((a) => `${a.title} (/${fmt(a.max_score)}, incl. trivia)`), 'Total', 'Out of', 'Percent', 'Trivia bonus included'];
     const rows = sheet.map((r) => [
       r.group.section ?? '',
       r.group.name,
@@ -212,6 +225,7 @@ export default function ClassActivity() {
       fmt(r.total),
       fmt(r.max),
       r.max ? `${pct(r.total, r.max)}%` : '',
+      fmt(r.bonusTotal),
     ]);
     downloadText(`class-activity-${(section || 'all').replace(/\s+/g, '_')}.csv`, toCsv([head, ...rows]));
   };
@@ -280,6 +294,9 @@ export default function ClassActivity() {
 
       <div className="flex gap-1">
         <button className={tab === 'enter' ? 'tab-active' : 'tab'} onClick={() => setTab('enter')}>Enter group scores</button>
+        <button className={tab === 'trivia' ? 'tab-active' : 'tab'} onClick={() => setTab('trivia')}>
+          Trivia{activity?.trivia_open ? ' ●' : ''}
+        </button>
         <button className={tab === 'grades' ? 'tab-active' : 'tab'} onClick={() => setTab('grades')}>Student grades</button>
       </div>
 
@@ -349,6 +366,7 @@ export default function ClassActivity() {
                   <th className="px-2 py-2">Finished</th>
                   <th className="px-2 py-2">Score</th>
                   <th className="px-2 py-2">Remarks</th>
+                  <th className="px-2 py-2 text-right">Trivia</th>
                   <th className="px-4 py-2 text-right">Grade</th>
                 </tr>
               </thead>
@@ -360,6 +378,7 @@ export default function ClassActivity() {
                   const ok = n !== null && Number.isFinite(n) && n >= 0 && n <= activity.max_score;
                   const members = membersOf(g.id);
                   const cur = scoreOf(activity.id, g.id);
+                  const tv = triviaOf(activity.id, g.id);
                   const set = (patch: Partial<{ score: string; remarks: string }>) => {
                     setDraft((x) => ({ ...x, [keyOf(g.id)]: { ...v, ...patch } }));
                     setSaved((x) => ({ ...x, [keyOf(g.id)]: '' }));
@@ -448,9 +467,21 @@ export default function ClassActivity() {
                           onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
                         />
                       </td>
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
+                        {tv.answered ? (
+                          <span title={`${tv.right} of ${questionCount(activity.id)} trivia answers correct`}>
+                            <span className="font-semibold text-emerald-300">+{fmt(tv.points)}</span>
+                            <span className="text-xs text-slate-500"> ({tv.right}/{questionCount(activity.id)})</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
                       <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                        {ok ? (
-                          <span className={`font-semibold ${pctColor(pct(n!, activity.max_score))}`}>{pct(n!, activity.max_score)}%</span>
+                        {ok || tv.answered ? (
+                          <span className={`font-semibold ${pctColor(pct((ok ? n! : 0) + tv.points, activity.max_score))}`} title="Score + trivia bonus">
+                            {fmt((ok ? n! : 0) + tv.points)} · {pct((ok ? n! : 0) + tv.points, activity.max_score)}%
+                          </span>
                         ) : (
                           <span className="text-slate-600">—</span>
                         )}
@@ -470,6 +501,13 @@ export default function ClassActivity() {
               </tbody>
             </table>
           </div>
+        ))}
+
+      {tab === 'trivia' &&
+        (activity ? (
+          <TriviaManager activity={activity} groups={groups} questions={data.questions} answers={data.answers} showSection={section === 'ALL'} reload={reload} />
+        ) : (
+          <Empty>Add an activity first.</Empty>
         ))}
 
       {tab === 'grades' &&
@@ -509,6 +547,7 @@ export default function ClassActivity() {
                       {r.cells.map((c, j) => (
                         <td key={data.activities[j].id} className="px-2 py-1.5 text-right tabular-nums text-slate-300">
                           {c === null ? <span className="text-slate-600">—</span> : fmt(c)}
+                          {c !== null && r.bonus[j] > 0 && <span className="ml-1 text-[10px] text-emerald-400" title="trivia bonus included">+{fmt(r.bonus[j])}</span>}
                           {c !== null && r.ranks[j] !== null && <span className="ml-1 text-[10px] text-slate-500">{ordinal(r.ranks[j]!)}</span>}
                         </td>
                       ))}
@@ -524,7 +563,7 @@ export default function ClassActivity() {
               </tbody>
             </table>
             <p className="border-t border-slate-800 px-4 py-2 text-xs text-slate-500">
-              Total and % count only the activities that group has been scored on. “—” means not scored yet.
+              Scores include the trivia bonus (green +). Total and % count only the activities that group has been scored on, so % can go above 100 with bonus points. “—” means not scored yet.
             </p>
           </div>
         ))}

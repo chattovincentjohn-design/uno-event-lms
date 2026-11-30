@@ -6,11 +6,14 @@ import { bestByOwnerLesson, finalScore, ownerForStudent } from '../../lib/gradin
 import { loadMyScores, loadTeam, loadTeamSubmissions } from '../../lib/team';
 import TeamCard from '../../components/TeamCard';
 import MyActivityScores from '../../components/MyActivityScores';
+import TriviaCard from '../../components/TriviaCard';
+import { useState } from 'react';
 import { KIT_PROJECT_TITLES } from '../../data/curriculum';
 import { ScoreBadge, StatusPill } from '../../components/ui';
 
 export default function StudentHome() {
   const { profile } = useAuth();
+  const [refresh, setRefresh] = useState(0);
   const [data] = useAsync(async () => {
     const team = await loadTeam(profile!);
     const [modules, lessons, subs, mine] = await Promise.all([store.listModules(), store.listLessons(), loadTeamSubmissions(team), loadMyScores(team)]);
@@ -42,7 +45,8 @@ export default function StudentHome() {
         </div>
       </div>
 
-      <MyActivityScores group={data.team.group} />
+      <TriviaCard team={data.team} onAnswered={() => setRefresh((n) => n + 1)} />
+      <MyActivityScores group={data.team.group} refresh={refresh} />
 
       {data.modules.map((m, mi) => {
         const ls = data.lessons.filter((l) => l.module_id === m.id).sort((a, b) => a.order_index - b.order_index);

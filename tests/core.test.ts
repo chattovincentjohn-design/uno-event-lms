@@ -268,3 +268,24 @@ describe('finish-order ranking', () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '101st']);
   });
 });
+
+// ---------------------------------------------------------------- project trivia bank
+import { arrangeTrivia, PROJECT_TRIVIA } from '../src/data/trivia';
+
+describe('project trivia', () => {
+  it('has 5 questions for each of Projects 7–17', () => {
+    expect(Object.keys(PROJECT_TRIVIA).map(Number)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    for (const p of Object.keys(PROJECT_TRIVIA).map(Number)) expect(PROJECT_TRIVIA[p]).toHaveLength(5);
+  });
+  it('keeps the right answer when shuffling, spreads answers over A–D, no duplicate choices', () => {
+    const letters = new Set<number>();
+    for (const p of Object.keys(PROJECT_TRIVIA).map(Number)) {
+      arrangeTrivia(p).forEach((t, i) => {
+        expect(t.choices[t.correct_index]).toBe(PROJECT_TRIVIA[p][i].c[0]);
+        expect(new Set(t.choices).size).toBe(4);
+        letters.add(t.correct_index);
+      });
+    }
+    expect([...letters].sort()).toEqual([0, 1, 2, 3]);
+  });
+});

@@ -1,5 +1,5 @@
 import { recomputeRanks } from '../ranking';
-import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, MyTriviaQuestion, TriviaAnswer, TriviaQuestion, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import { findMatches, sampleEmail, type ParsedGroup } from '../roster';
 import { SEED } from '../../data/sketches';
 import { demoGroups, demoProfiles, demoSubmissions } from './demoSeed';
@@ -38,6 +38,8 @@ interface DB {
   member_scores: MemberScore[];
   activities: Activity[];
   activity_scores: ActivityScore[];
+  trivia_questions: TriviaQuestion[];
+  trivia_answers: TriviaAnswer[];
   roster: RosterEntry[];
   modules: Module[];
   lessons: Lesson[];
@@ -61,6 +63,8 @@ function seed(): DB {
     member_scores: [],
     activities: [],
     activity_scores: [],
+    trivia_questions: [],
+    trivia_answers: [],
     roster: [],
     modules: SEED.modules,
     lessons: SEED.lessons,
@@ -95,7 +99,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], activities: (parsed.activities ?? []).map((a) => ({ ...a, rank_step_pct: a.rank_step_pct ?? 2, rank_floor_pct: a.rank_floor_pct ?? 75 })), activity_scores: (parsed.activity_scores ?? []).map((x) => ({ ...x, finished_at: x.finished_at ?? null, rank: x.rank ?? null, manual: x.manual ?? true })), roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], trivia_questions: parsed.trivia_questions ?? [], trivia_answers: parsed.trivia_answers ?? [], activities: (parsed.activities ?? []).map((a) => ({ ...a, rank_step_pct: a.rank_step_pct ?? 2, rank_floor_pct: a.rank_floor_pct ?? 75, trivia_open: a.trivia_open ?? false })), activity_scores: (parsed.activity_scores ?? []).map((x) => ({ ...x, finished_at: x.finished_at ?? null, rank: x.rank ?? null, manual: x.manual ?? true })), roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -368,6 +372,7 @@ export class LocalStore implements DataStore {
       max_score: a.max_score,
       rank_step_pct: a.rank_step_pct ?? prev?.rank_step_pct ?? 2,
       rank_floor_pct: a.rank_floor_pct ?? prev?.rank_floor_pct ?? 75,
+      trivia_open: prev?.trivia_open ?? false,
       created_at: prev?.created_at ?? new Date().toISOString(),
     };
     this.db.activities = [...this.db.activities.filter((x) => x.id !== next.id), next];
@@ -380,6 +385,8 @@ export class LocalStore implements DataStore {
     this.requireInstructor();
     this.db.activities = this.db.activities.filter((x) => x.id !== id);
     this.db.activity_scores = this.db.activity_scores.filter((x) => x.activity_id !== id);
+    this.db.trivia_questions = this.db.trivia_questions.filter((x) => x.activity_id !== id);
+    this.db.trivia_answers = this.db.trivia_answers.filter((x) => x.activity_id !== id);
     this.persist();
     this.broadcast({ type: 'submissions' });
   }
@@ -412,6 +419,76 @@ export class LocalStore implements DataStore {
     this.rerank(activityId);
     this.persist();
     this.broadcast({ type: 'submissions' });
+  }
+  async listTriviaQuestions() {
+    this.requireInstructor();
+    return [...this.db.trivia_questions].sort((a, b) => a.position - b.position);
+  }
+  async upsertTriviaQuestion(q: Omit<TriviaQuestion, 'id' | 'created_at'> & { id?: string }) {
+    this.requireInstructor();
+    if (!q.question.trim()) throw new Error('Question text is required.');
+    const choices = q.choices.map((c) => c.trim());
+    if (choices.length < 2 || choices.some((c) => !c)) throw new Error('Fill in every choice.');
+    if (q.correct_index < 0 || q.correct_index >= choices.length) throw new Error('Pick the correct answer.');
+    const prev = this.db.trivia_questions.find((x) => x.id === q.id);
+    const next: TriviaQuestion = { ...q, id: q.id || uid(), question: q.question.trim(), choices, created_at: prev?.created_at ?? new Date().toISOString() };
+    this.db.trivia_questions = [...this.db.trivia_questions.filter((x) => x.id !== next.id), next];
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+    return next;
+  }
+  async deleteTriviaQuestion(id: string) {
+    this.requireInstructor();
+    this.db.trivia_questions = this.db.trivia_questions.filter((x) => x.id !== id);
+    this.db.trivia_answers = this.db.trivia_answers.filter((x) => x.question_id !== id);
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+  async setTriviaOpen(activityId: string, open: boolean) {
+    this.requireInstructor();
+    this.db.activities = this.db.activities.map((a) => (a.id === activityId ? { ...a, trivia_open: open } : a));
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+  async listTriviaAnswers() {
+    const me = this.me();
+    return this.db.trivia_answers.filter((a) => me?.role === 'instructor' || a.group_id === me?.group_id);
+  }
+  async deleteTriviaAnswer(questionId: string, groupId: string) {
+    this.requireInstructor();
+    this.db.trivia_answers = this.db.trivia_answers.filter((a) => !(a.question_id === questionId && a.group_id === groupId));
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+  async triviaForMe(activityId: string): Promise<MyTriviaQuestion[]> {
+    const me = this.me();
+    const act = this.db.activities.find((a) => a.id === activityId);
+    if (!me?.group_id || !act) return [];
+    return this.db.trivia_questions
+      .filter((q) => q.activity_id === activityId)
+      .sort((a, b) => a.position - b.position)
+      .map((q) => {
+        const ans = this.db.trivia_answers.find((a) => a.question_id === q.id && a.group_id === me.group_id);
+        return { question_id: q.id, position: q.position, question: q.question, choices: q.choices, points: q.points, my_choice: ans?.choice ?? null, correct: ans?.correct ?? null, correct_index: ans ? q.correct_index : null, is_open: act.trivia_open };
+      })
+      .filter((q) => act.trivia_open || q.my_choice !== null);
+  }
+  async answerTrivia(questionId: string, choice: number) {
+    const me = this.me();
+    if (!me?.group_id) throw new Error('You are not in a lab group yet.');
+    const q = this.db.trivia_questions.find((x) => x.id === questionId);
+    if (!q) throw new Error('Question not found.');
+    if (!this.db.activities.find((a) => a.id === q.activity_id)?.trivia_open) throw new Error('This trivia is closed.');
+    const rep = this.db.roster.find((r) => r.group_id === me.group_id && r.is_representative);
+    if (rep && rep.student_id !== me.id) throw new Error('Only your group representative can answer.');
+    if (choice < 0 || choice >= q.choices.length) throw new Error('Pick one of the choices.');
+    if (this.db.trivia_answers.some((a) => a.question_id === questionId && a.group_id === me.group_id)) throw new Error('Your group already answered this question.');
+    const correct = choice === q.correct_index;
+    const points = correct ? q.points : 0;
+    this.db.trivia_answers.push({ question_id: questionId, group_id: me.group_id, activity_id: q.activity_id, choice, correct, points, answered_by: me.id, answered_at: new Date().toISOString() });
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+    return { correct, correct_index: q.correct_index, points };
   }
   async markActivityDone(activityId: string, groupId: string, done: boolean) {
     this.requireInstructor();

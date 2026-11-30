@@ -1,4 +1,4 @@
-import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, MyTriviaQuestion, TriviaAnswer, TriviaQuestion, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import type { ParsedGroup } from '../roster';
 
 export interface SignUpInput {
@@ -76,6 +76,22 @@ export interface DataStore {
   setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null): Promise<void>;
   /** Instructor only: record that a group finished now (ranked by time within its section), or undo it. */
   markActivityDone(activityId: string, groupId: string, done: boolean): Promise<void>;
+  // ---- activity trivia (bonus points for groups) ----
+  /** Instructor only: every question with its answer key. */
+  listTriviaQuestions(): Promise<TriviaQuestion[]>;
+  /** Instructor only: create (no id) or edit a question. */
+  upsertTriviaQuestion(q: Omit<TriviaQuestion, 'id' | 'created_at'> & { id?: string }): Promise<TriviaQuestion>;
+  deleteTriviaQuestion(id: string): Promise<void>;
+  /** Instructor only: let students answer this activity's trivia (or close it). */
+  setTriviaOpen(activityId: string, open: boolean): Promise<void>;
+  /** Instructors see every group's answers; students only their own group's. */
+  listTriviaAnswers(): Promise<TriviaAnswer[]>;
+  /** Instructor only: remove a group's answer so they can answer again. */
+  deleteTriviaAnswer(questionId: string, groupId: string): Promise<void>;
+  /** Student: the questions of one activity for their group (answer key only after answering). */
+  triviaForMe(activityId: string): Promise<MyTriviaQuestion[]>;
+  /** Student (representative): answer once. Returns whether it was right and the right choice. */
+  answerTrivia(questionId: string, choice: number): Promise<{ correct: boolean; correct_index: number; points: number }>;
   // ---- telemetry ----
   insertEventLogs(rows: NewEventLog[]): Promise<void>;
   listRecentEventLogs(limit: number): Promise<EventLog[]>;

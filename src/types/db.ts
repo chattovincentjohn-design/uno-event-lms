@@ -243,7 +243,46 @@ export interface Activity {
   rank_step_pct: number;
   /** …but never drops below this % of max_score. */
   rank_floor_pct: number;
+  /** Students can answer this activity's trivia while true. */
+  trivia_open: boolean;
   created_at: string;
+}
+
+/** Multiple-choice trivia question (instructor view, includes the answer key). */
+export interface TriviaQuestion {
+  id: string;
+  activity_id: string;
+  position: number;
+  question: string;
+  choices: string[];
+  correct_index: number;
+  points: number;
+  created_at: string;
+}
+
+/** A group's answer to one trivia question (one try). points = bonus earned (0 if wrong). */
+export interface TriviaAnswer {
+  question_id: string;
+  group_id: string;
+  activity_id: string;
+  choice: number;
+  correct: boolean;
+  points: number;
+  answered_by: string | null;
+  answered_at: string;
+}
+
+/** Student view of a question: no answer key until the group has answered. */
+export interface MyTriviaQuestion {
+  question_id: string;
+  position: number;
+  question: string;
+  choices: string[];
+  points: number;
+  my_choice: number | null;
+  correct: boolean | null;
+  correct_index: number | null;
+  is_open: boolean;
 }
 
 /** One score per group per activity; every member of the group receives it. */

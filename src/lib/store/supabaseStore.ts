@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
+import type { Activity, ActivityScore, MyTriviaQuestion, TriviaAnswer, TriviaQuestion, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import { sampleEmail, type ParsedGroup } from '../roster';
 import type { DataStore, SignUpInput } from './types';
 
@@ -269,6 +269,43 @@ export class SupabaseStore implements DataStore {
   async markActivityDone(activityId: string, groupId: string, done: boolean) {
     const { error } = await this.sb.rpc('mark_activity_done', { p_activity: activityId, p_group: groupId, p_done: done });
     if (error) throw new Error(error.message);
+  }
+  async listTriviaQuestions() {
+    const rows = await this.rows<TriviaQuestion[]>(this.sb.from('trivia_questions').select('*').order('position').order('created_at'));
+    return rows.map((q) => ({ ...q, points: Number(q.points) }));
+  }
+  async upsertTriviaQuestion(q: Omit<TriviaQuestion, 'id' | 'created_at'> & { id?: string }) {
+    if (!q.question.trim()) throw new Error('Question text is required.');
+    const choices = q.choices.map((c) => c.trim());
+    if (choices.length < 2 || choices.some((c) => !c)) throw new Error('Fill in every choice.');
+    if (q.correct_index < 0 || q.correct_index >= choices.length) throw new Error('Pick the correct answer.');
+    const row = { activity_id: q.activity_id, position: q.position, question: q.question.trim(), choices, correct_index: q.correct_index, points: q.points, ...(q.id ? { id: q.id } : {}) };
+    const saved = await this.rows<TriviaQuestion>(this.sb.from('trivia_questions').upsert(row).select().single());
+    return { ...saved, points: Number(saved.points) };
+  }
+  async deleteTriviaQuestion(id: string) {
+    await this.rows(this.sb.from('trivia_questions').delete().eq('id', id));
+  }
+  async setTriviaOpen(activityId: string, open: boolean) {
+    await this.rows(this.sb.from('activities').update({ trivia_open: open }).eq('id', activityId));
+  }
+  async listTriviaAnswers() {
+    const rows = await this.rows<TriviaAnswer[]>(this.sb.from('trivia_answers').select('*'));
+    return rows.map((a) => ({ ...a, points: Number(a.points) }));
+  }
+  async deleteTriviaAnswer(questionId: string, groupId: string) {
+    await this.rows(this.sb.from('trivia_answers').delete().eq('question_id', questionId).eq('group_id', groupId));
+  }
+  async triviaForMe(activityId: string) {
+    const { data, error } = await this.sb.rpc('trivia_for_me', { p_activity: activityId });
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as MyTriviaQuestion[]).map((q) => ({ ...q, points: Number(q.points) }));
+  }
+  async answerTrivia(questionId: string, choice: number) {
+    const { data, error } = await this.sb.rpc('answer_trivia', { p_question: questionId, p_choice: choice });
+    if (error) throw new Error(error.message);
+    const r = (data as { correct: boolean; correct_index: number; points: number }[])[0];
+    return { correct: r.correct, correct_index: r.correct_index, points: Number(r.points) };
   }
 
   listMemberScores(submissionId?: string) {

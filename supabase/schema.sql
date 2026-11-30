@@ -653,3 +653,100 @@ revoke execute on function public.activities_rescore() from public, anon, authen
 drop trigger if exists activities_rescore on public.activities;
 create trigger activities_rescore after update of max_score, rank_step_pct, rank_floor_pct on public.activities
   for each row execute function public.activities_rescore();
+
+-- ---------------------------------------------------------------- activity trivia (bonus points for groups)
+-- Multiple-choice questions per activity. The instructor opens the trivia; the group representative
+-- answers each question once in the app; a correct answer adds the question's points (default 2) on
+-- top of the group's activity score. Students never read the answer key directly: they get questions
+-- through trivia_for_me(), and the correct choice only after their group has answered.
+alter table public.activities add column if not exists trivia_open boolean not null default false;
+
+create table if not exists public.trivia_questions (
+  id            uuid primary key default gen_random_uuid(),
+  activity_id   uuid not null references public.activities (id) on delete cascade,
+  position      int  not null default 0,
+  question      text not null check (length(btrim(question)) > 0),
+  choices       text[] not null check (cardinality(choices) between 2 and 6),
+  correct_index int  not null check (correct_index >= 0),
+  points        numeric(5,2) not null default 2 check (points >= 0),
+  created_at    timestamptz not null default now(),
+  check (correct_index < cardinality(choices))
+);
+create index if not exists trivia_questions_activity_idx on public.trivia_questions (activity_id, position);
+alter table public.trivia_questions enable row level security;
+revoke all on public.trivia_questions from anon;
+drop policy if exists trivia_questions_instructor on public.trivia_questions;
+create policy trivia_questions_instructor on public.trivia_questions for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+create table if not exists public.trivia_answers (
+  question_id  uuid not null references public.trivia_questions (id) on delete cascade,
+  group_id     uuid not null references public.groups (id) on delete cascade,
+  activity_id  uuid not null references public.activities (id) on delete cascade,
+  choice       int  not null,
+  correct      boolean not null,
+  points       numeric(5,2) not null default 0,
+  answered_by  uuid references public.profiles (id) on delete set null,
+  answered_at  timestamptz not null default now(),
+  primary key (question_id, group_id)
+);
+create index if not exists trivia_answers_group_idx on public.trivia_answers (group_id, activity_id);
+alter table public.trivia_answers enable row level security;
+revoke all on public.trivia_answers from anon;
+drop policy if exists trivia_answers_select on public.trivia_answers;
+create policy trivia_answers_select on public.trivia_answers for select to authenticated
+  using (public.is_instructor() or group_id = public.my_group_id());
+drop policy if exists trivia_answers_instructor on public.trivia_answers;
+create policy trivia_answers_instructor on public.trivia_answers for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+-- Questions for the caller's group: shown while the trivia is open (and afterwards for questions the
+-- group answered). correct_index is revealed only once the group has answered that question.
+create or replace function public.trivia_for_me(p_activity uuid)
+returns table (question_id uuid, "position" int, question text, choices text[], points numeric,
+               my_choice int, correct boolean, correct_index int, is_open boolean)
+language sql stable security definer set search_path = public as $$
+  select q.id, q.position, q.question, q.choices, q.points,
+         a.choice, a.correct, case when a.question_id is not null then q.correct_index end, act.trivia_open
+  from public.trivia_questions q
+  join public.activities act on act.id = q.activity_id
+  left join public.trivia_answers a on a.question_id = q.id and a.group_id = public.my_group_id()
+  where q.activity_id = p_activity and public.my_group_id() is not null
+    and (act.trivia_open or a.question_id is not null)
+  order by q.position, q.created_at;
+$$;
+revoke execute on function public.trivia_for_me(uuid) from public, anon;
+grant execute on function public.trivia_for_me(uuid) to authenticated;
+
+-- One answer per question per group, by the representative (any member if the group has none).
+create or replace function public.answer_trivia(p_question uuid, p_choice int)
+returns table (correct boolean, correct_index int, points numeric)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_group uuid := public.my_group_id();
+  v_q public.trivia_questions;
+  v_open boolean;
+  v_ok boolean;
+begin
+  if v_group is null then raise exception 'You are not in a lab group yet.' using errcode = '42501'; end if;
+  select * into v_q from public.trivia_questions where id = p_question;
+  if v_q.id is null then raise exception 'Question not found.' using errcode = 'P0002'; end if;
+  select trivia_open into v_open from public.activities where id = v_q.activity_id;
+  if not v_open then raise exception 'This trivia is closed.' using errcode = '42501'; end if;
+  if exists (select 1 from public.roster_entries r where r.group_id = v_group and r.is_representative)
+     and not exists (select 1 from public.roster_entries r where r.group_id = v_group and r.is_representative and r.student_id = auth.uid()) then
+    raise exception 'Only your group representative can answer.' using errcode = '42501';
+  end if;
+  if p_choice is null or p_choice < 0 or p_choice >= cardinality(v_q.choices) then
+    raise exception 'Pick one of the choices.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.trivia_answers a where a.question_id = p_question and a.group_id = v_group) then
+    raise exception 'Your group already answered this question.' using errcode = '23505';
+  end if;
+  v_ok := p_choice = v_q.correct_index;
+  insert into public.trivia_answers (question_id, group_id, activity_id, choice, correct, points, answered_by)
+  values (p_question, v_group, v_q.activity_id, p_choice, v_ok, case when v_ok then v_q.points else 0 end, auth.uid());
+  return query select v_ok, v_q.correct_index, case when v_ok then v_q.points else 0::numeric end;
+end $$;
+revoke execute on function public.answer_trivia(uuid, int) from public, anon;
+grant execute on function public.answer_trivia(uuid, int) to authenticated;
