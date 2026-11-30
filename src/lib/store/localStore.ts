@@ -174,6 +174,10 @@ export class LocalStore implements DataStore {
     const id = session.get();
     return this.db.profiles.find((p) => p.id === id) ?? null;
   }
+  async listTempPasswords() {
+    // Demo accounts have no passwords.
+    return new Map<string, string>();
+  }
   async listGroups() {
     const me = this.me();
     const all = [...this.db.groups].sort((a, b) => (a.section ?? '').localeCompare(b.section ?? '') || a.name.localeCompare(b.name, undefined, { numeric: true }));

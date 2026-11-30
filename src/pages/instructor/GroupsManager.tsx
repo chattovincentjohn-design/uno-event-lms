@@ -17,8 +17,14 @@ Group 2
 /** Instructor page: lab groups, class lists (rosters) and student assignment. All labs are group work. */
 export default function GroupsManager() {
   const [data, error, reload] = useAsync(async () => {
-    const [groups, profiles, subs, roster] = await Promise.all([store.listGroups(), store.listProfiles(), store.listSubmissions(), store.listRoster()]);
-    return { groups, students: profiles.filter((p) => p.role === 'student'), subs, roster };
+    const [groups, profiles, subs, roster, tempPw] = await Promise.all([
+      store.listGroups(),
+      store.listProfiles(),
+      store.listSubmissions(),
+      store.listRoster(),
+      store.listTempPasswords().catch(() => new Map<string, string>()),
+    ]);
+    return { groups, students: profiles.filter((p) => p.role === 'student'), subs, roster, tempPw };
   }, []);
   useEffect(() => store.subscribeSubmissions(reload), [reload]);
   const [section, setSection] = useState('ALL');
@@ -34,6 +40,22 @@ export default function GroupsManager() {
   const [importSection, setImportSection] = useState('');
   const [importText, setImportText] = useState('');
   const [editEmail, setEditEmail] = useState<{ id: string; value: string } | null>(null);
+  const [showPw, setShowPw] = useState(() => {
+    try {
+      return localStorage.getItem('groups:showPw') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const togglePw = () =>
+    setShowPw((v) => {
+      try {
+        localStorage.setItem('groups:showPw', v ? '0' : '1');
+      } catch {
+        /* ignore */
+      }
+      return !v;
+    });
 
   const parsed = useMemo(() => (importText.trim() ? parseRoster(importText) : null), [importText]);
   const sections = useMemo(
@@ -131,7 +153,7 @@ export default function GroupsManager() {
             downloadText(
               `class_list_${section === 'ALL' ? 'all_sections' : section.replace(/\s+/g, '_')}.csv`,
               toCsv([
-                ['Section', 'Group', 'Representative', 'Surname', 'Given names', 'Email', 'Status', 'Account name'],
+                ['Section', 'Group', 'Representative', 'Surname', 'Given names', 'Email', 'Temporary password', 'Status', 'Account name'],
                 ...groups.flatMap((g) =>
                   rosterOf(g.id).map((r) => [
                     g.section ?? '',
@@ -140,6 +162,7 @@ export default function GroupsManager() {
                     r.last_name,
                     r.given_names,
                     r.email ?? '',
+                    r.student_id ? (data.tempPw.get(r.student_id) ?? 'changed by student') : '',
                     r.student_id ? 'signed up' : 'waiting',
                     r.student_id ? (studentById.get(r.student_id)?.full_name ?? '') : '',
                   ]),
@@ -150,6 +173,11 @@ export default function GroupsManager() {
         >
           ⬇ Class list CSV
         </button>
+        {store.mode === 'supabase' && (
+          <button className="btn-ghost" onClick={togglePw} title="Show or hide students' temporary passwords (for example before projecting this page)">
+            {showPw ? '🙈 Hide passwords' : '🔑 Show passwords'}
+          </button>
+        )}
         <button className="btn-ghost" onClick={() => setImportOpen(!importOpen)}>
           {importOpen ? 'Close import' : '⬆ Import class list'}
         </button>
@@ -419,6 +447,15 @@ export default function GroupsManager() {
                                 >
                                   {r.email ?? 'add email'} <span className="text-slate-600 group-hover:text-uno-300">✎</span>
                                 </button>
+                              )}
+                              {showPw && r.student_id && editEmail?.id !== r.id && (
+                                data.tempPw.has(r.student_id) ? (
+                                  <span className="ml-2 font-mono text-[11px] text-amber-300/90" title="Temporary password (only you can see this). It disappears once the student sets their own password.">
+                                    🔑 {data.tempPw.get(r.student_id)}
+                                  </span>
+                                ) : store.mode === 'supabase' ? (
+                                  <span className="ml-2 text-[11px] text-slate-600" title="The student has set their own password.">🔒 password changed</span>
+                                ) : null
                               )}
                             </div>
                             {cands.length > 0 && (

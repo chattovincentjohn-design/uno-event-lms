@@ -50,6 +50,8 @@ export interface DataStore {
   myRepresentative(): Promise<{ display_name: string; student_id: string | null } | null>;
   /** Instructor only: re-run automatic matching for students without a group. Returns how many were placed. */
   linkRosterStudents(): Promise<number>;
+  /** Instructor only: temporary passwords still in use (student id → password). Gone once a student sets their own. */
+  listTempPasswords(): Promise<Map<string, string>>;
   // ---- curriculum ----
   listModules(): Promise<Module[]>;
   listLessons(): Promise<Lesson[]>;

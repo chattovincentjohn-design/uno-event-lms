@@ -750,3 +750,30 @@ begin
 end $$;
 revoke execute on function public.answer_trivia(uuid, int) from public, anon;
 grant execute on function public.answer_trivia(uuid, int) to authenticated;
+
+-- ---------------------------------------------------------------- temporary passwords (instructor view)
+-- Temporary passwords the instructor handed out, so they can be looked up on the Groups page.
+-- Only instructors can read them; a row is deleted as soon as that student sets their own password.
+create table if not exists public.temp_passwords (
+  student_id  uuid primary key references public.profiles (id) on delete cascade,
+  password    text not null,
+  created_at  timestamptz not null default now()
+);
+alter table public.temp_passwords enable row level security;
+revoke all on public.temp_passwords from anon;
+drop policy if exists temp_passwords_instructor on public.temp_passwords;
+create policy temp_passwords_instructor on public.temp_passwords for all to authenticated
+  using (public.is_instructor()) with check (public.is_instructor());
+
+create or replace function public.forget_temp_password() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.encrypted_password is distinct from old.encrypted_password then
+    delete from public.temp_passwords where student_id = new.id;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.forget_temp_password() from public, anon, authenticated;
+drop trigger if exists on_auth_password_changed on auth.users;
+create trigger on_auth_password_changed after update of encrypted_password on auth.users
+  for each row execute function public.forget_temp_password();

@@ -114,6 +114,10 @@ export class SupabaseStore implements DataStore {
   listProfiles() {
     return this.rows<Profile[]>(this.sb.from('profiles').select('*').order('full_name'));
   }
+  async listTempPasswords() {
+    const rows = await this.rows<{ student_id: string; password: string }[]>(this.sb.from('temp_passwords').select('student_id, password'));
+    return new Map(rows.map((r) => [r.student_id, r.password]));
+  }
   listGroups() {
     // RLS: instructors see all groups, students only their own.
     return this.rows<Group[]>(this.sb.from('groups').select('*').order('section').order('name'));
