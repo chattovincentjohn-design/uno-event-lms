@@ -20,21 +20,22 @@ export class SupabaseStore implements DataStore {
     });
   }
 
-  private async profileFor(userId: string): Promise<Profile | null> {
+  private async profileFor(userId: string, meta?: Record<string, unknown>): Promise<Profile | null> {
     const { data, error } = await this.sb.from('profiles').select('*').eq('id', userId).maybeSingle();
     if (error) throw error;
-    return data as Profile | null;
+    if (!data) return null;
+    return { ...(data as Profile), must_change_password: meta?.must_change_password === true };
   }
 
   async currentProfile() {
     const { data } = await this.sb.auth.getSession();
-    const uid = data.session?.user.id;
-    return uid ? this.profileFor(uid) : null;
+    const user = data.session?.user;
+    return user ? this.profileFor(user.id, user.user_metadata) : null;
   }
   async signIn(email: string, password?: string) {
     const { data, error } = await this.sb.auth.signInWithPassword({ email, password: password ?? '' });
     if (error) throw error;
-    const p = await this.profileFor(data.user.id);
+    const p = await this.profileFor(data.user.id, data.user.user_metadata);
     if (!p) throw new Error('No profile row for this user (did the handle_new_user trigger run?)');
     return p;
   }
@@ -76,7 +77,7 @@ export class SupabaseStore implements DataStore {
   async completePasswordReset(newPassword: string) {
     const { data } = await this.sb.auth.getSession();
     if (!data.session) throw new Error('This reset link has expired or was opened in a different browser. Request a new link and open it in the same browser.');
-    const { error } = await this.sb.auth.updateUser({ password: newPassword });
+    const { error } = await this.sb.auth.updateUser({ password: newPassword, data: { must_change_password: false } });
     if (error) {
       if (/same/i.test(error.message)) throw new Error('The new password must be different from your old one.');
       throw new Error(error.message);
@@ -88,7 +89,8 @@ export class SupabaseStore implements DataStore {
     // Re-check the current password so an unattended, signed-in laptop can't be taken over.
     const check = await this.sb.auth.signInWithPassword({ email, password: currentPassword });
     if (check.error) throw new Error(/invalid/i.test(check.error.message) ? 'Current password is incorrect.' : check.error.message);
-    const { error } = await this.sb.auth.updateUser({ password: newPassword });
+    // Clears the temporary-password flag in the same request (user_metadata is merged, not replaced).
+    const { error } = await this.sb.auth.updateUser({ password: newPassword, data: { must_change_password: false } });
     if (error) {
       if (/same/i.test(error.message)) throw new Error('The new password must be different from the current one.');
       if (/weak|short|characters/i.test(error.message)) throw new Error(`Password rejected by Supabase: ${error.message}`);
@@ -98,7 +100,7 @@ export class SupabaseStore implements DataStore {
   onAuthChange(cb: (p: Profile | null) => void) {
     const { data } = this.sb.auth.onAuthStateChange((_evt, session) => {
       if (!session) cb(null);
-      else this.profileFor(session.user.id).then(cb, () => cb(null));
+      else this.profileFor(session.user.id, session.user.user_metadata).then(cb, () => cb(null));
     });
     return () => data.subscription.unsubscribe();
   }

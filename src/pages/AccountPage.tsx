@@ -65,6 +65,12 @@ export default function AccountPage() {
     <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-semibold text-slate-100">Account</h1>
 
+      {profile?.must_change_password && !done && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
+          <b>Welcome!</b> You signed in with the temporary password from your instructor. Choose your own password below to continue. Enter the temporary password as your <i>current password</i>.
+        </div>
+      )}
+
       <div className="card grid grid-cols-[8rem_1fr] gap-y-2 p-4 text-sm">
         <span className="text-slate-400">Name</span>
         <span className="text-slate-100">{profile?.full_name}</span>
@@ -117,7 +123,7 @@ export default function AccountPage() {
             <button className="btn-primary w-full" disabled={!canSubmit}>
               {busy ? 'Updating…' : 'Update password'}
             </button>
-            {done && <div className="rounded-md bg-emerald-500/10 p-2 text-sm text-emerald-300">✔ Password updated. Use the new password next time you sign in.</div>}
+            {done && <div className="rounded-md bg-emerald-500/10 p-2 text-sm text-emerald-300">✔ Password updated. Use the new password next time you sign in.{profile?.role === 'student' ? ' You can now open your labs from Home.' : ''}</div>}
             {error && <div className="rounded-md border border-rose-700/50 bg-rose-950/50 p-2 text-sm text-rose-200">{error}</div>}
           </>
         )}

@@ -22,6 +22,8 @@ export interface Profile {
   /** Lab group (all labs are group work). Assigned by the instructor. */
   group_id: string | null;
   created_at: string;
+  /** Client-only: the account still uses the temporary password the instructor handed out. */
+  must_change_password?: boolean;
 }
 
 export interface Group {

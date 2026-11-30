@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import LoginPage from './pages/LoginPage';
@@ -18,8 +18,11 @@ import type { Role } from './types/db';
 
 function Guard({ role, children }: { role?: Role; children: ReactElement }) {
   const { profile, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <div className="p-10 text-slate-400">Loading…</div>;
   if (!profile) return <Navigate to="/login" replace />;
+  // Temporary password from the instructor: change it before anything else.
+  if (profile.must_change_password && location.pathname !== '/account') return <Navigate to="/account" replace />;
   if (role && profile.role !== role) return <Navigate to={profile.role === 'instructor' ? '/instructor' : '/student'} replace />;
   return children;
 }
