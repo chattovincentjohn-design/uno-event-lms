@@ -161,7 +161,7 @@ export default function GroupsManager() {
         </select>
       </div>
       <p className="text-sm text-slate-400">
-        All labs are group work: any member can submit for the group, every member sees the group's submissions and your feedback, and the grade counts for every member. Only you can create groups and move students.
+        All labs are group work: only the group representative (★) can submit, every member sees the group's submissions and your feedback, and the grade counts for every member. Only you can create groups, move students, edit emails (✎) and choose representatives.
       </p>
 
       {err && <div className="rounded-lg border border-rose-700/50 bg-rose-950/50 p-3 text-sm text-rose-200">{err}</div>}
