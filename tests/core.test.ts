@@ -233,3 +233,38 @@ describe('class-list emails + representatives', () => {
     expect(canSubmit({ ...base, group: null, representative: null })).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------- finish-order ranking
+import { ordinal, rankScore, recomputeRanks } from '../src/lib/ranking';
+import type { Activity, ActivityScore } from '../src/types/db';
+
+describe('finish-order ranking', () => {
+  const act: Activity = { id: 'a', title: 'Project 7', max_score: 100, rank_step_pct: 2, rank_floor_pct: 75, created_at: '' };
+  const row = (group_id: string, finished_at: string | null, extra: Partial<ActivityScore> = {}): ActivityScore => ({
+    activity_id: 'a', group_id, score: 0, remarks: null, finished_at, rank: null, manual: false, updated_at: '', ...extra,
+  });
+  const sec: Record<string, string> = { g1: '3A', g3: '3A', g5: '3A', g7: '3A', b2: '3B' };
+
+  it('steps down per rank and stops at the floor', () => {
+    expect([1, 2, 3, 4].map((r) => rankScore(100, r, 2, 75))).toEqual([100, 98, 96, 94]);
+    expect(rankScore(100, 20, 2, 75)).toBe(75);
+    expect(rankScore(50, 2, 2, 75)).toBe(49);
+    expect(rankScore(100, 3, 10, 85)).toBe(85);
+  });
+
+  it('ranks by finish time within each section; manual scores are kept', () => {
+    const rows = [
+      row('g3', '2026-11-30T01:00:00Z'),
+      row('g1', '2026-11-30T01:01:00Z', { manual: true, score: 90 }),
+      row('b2', '2026-11-30T01:02:00Z'),
+      row('g5', '2026-11-30T01:03:00Z'),
+      row('g7', null, { manual: true, score: 80 }),
+    ];
+    const out = Object.fromEntries(recomputeRanks(rows, act, (g) => sec[g]).map((r) => [r.group_id, [r.rank, r.score]]));
+    expect(out).toEqual({ g3: [1, 100], g1: [2, 90], b2: [1, 100], g5: [3, 96], g7: [null, 80] });
+  });
+
+  it('formats ordinals', () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '101st']);
+  });
+});

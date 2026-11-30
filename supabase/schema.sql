@@ -563,3 +563,93 @@ create policy activity_scores_select on public.activity_scores for select to aut
 drop policy if exists activity_scores_write on public.activity_scores;
 create policy activity_scores_write on public.activity_scores for all to authenticated
   using (public.is_instructor()) with check (public.is_instructor());
+
+-- ---------------------------------------------------------------- activity ranking (finish order → score)
+-- The instructor clicks "Done" when a group shows a working output. Groups are ranked by that time
+-- within their section; 1st gets the full score, each later rank loses rank_step_pct % of the maximum,
+-- never going below rank_floor_pct %. A score typed by hand (manual) is kept as typed.
+alter table public.activities add column if not exists rank_step_pct numeric(5,2) not null default 2 check (rank_step_pct >= 0 and rank_step_pct <= 100);
+alter table public.activities add column if not exists rank_floor_pct numeric(5,2) not null default 75 check (rank_floor_pct >= 0 and rank_floor_pct <= 100);
+alter table public.activity_scores add column if not exists finished_at timestamptz;
+alter table public.activity_scores add column if not exists rank int;
+alter table public.activity_scores add column if not exists manual boolean not null default true;
+
+create or replace function public.recompute_activity_ranks(p_activity uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.activity_scores s set rank = null where s.activity_id = p_activity and s.finished_at is null and s.rank is not null;
+  with ranked as (
+    select s.group_id,
+           row_number() over (partition by coalesce(g.section, '') order by s.finished_at, s.group_id)::int as rk
+    from public.activity_scores s join public.groups g on g.id = s.group_id
+    where s.activity_id = p_activity and s.finished_at is not null
+  )
+  update public.activity_scores s
+     set rank = r.rk,
+         score = case when s.manual then s.score
+                      else round(a.max_score * greatest(a.rank_floor_pct, 100 - a.rank_step_pct * (r.rk - 1)) / 100, 2) end,
+         updated_at = now()
+    from ranked r, public.activities a
+   where s.activity_id = p_activity and s.group_id = r.group_id and a.id = p_activity;
+end $$;
+revoke execute on function public.recompute_activity_ranks(uuid) from public, anon, authenticated;
+
+-- Instructor: mark a group done (now) or undo it.
+create or replace function public.mark_activity_done(p_activity uuid, p_group uuid, p_done boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_instructor() then raise exception 'Only instructors can record finish order.' using errcode = '42501'; end if;
+  if p_done then
+    insert into public.activity_scores (activity_id, group_id, score, finished_at, manual)
+    values (p_activity, p_group, 0, clock_timestamp(), false)
+    on conflict (activity_id, group_id) do update set finished_at = coalesce(activity_scores.finished_at, clock_timestamp()), manual = false;
+  else
+    delete from public.activity_scores where activity_id = p_activity and group_id = p_group and not manual;
+    update public.activity_scores set finished_at = null, rank = null where activity_id = p_activity and group_id = p_group;
+  end if;
+  perform public.recompute_activity_ranks(p_activity);
+end $$;
+revoke execute on function public.mark_activity_done(uuid, uuid, boolean) from public, anon;
+grant execute on function public.mark_activity_done(uuid, uuid, boolean) to authenticated;
+
+-- Instructor: type a score by hand (it then stays as typed), or clear it (null): a finished group goes
+-- back to its rank score, an unfinished group's row is removed.
+create or replace function public.set_activity_score(p_activity uuid, p_group uuid, p_score numeric, p_remarks text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_row public.activity_scores;
+begin
+  if not public.is_instructor() then raise exception 'Only instructors can enter scores.' using errcode = '42501'; end if;
+  if p_score is not null and (p_score < 0 or p_score > (select max_score from public.activities where id = p_activity)) then
+    raise exception 'Score must be between 0 and the activity maximum.' using errcode = '22023';
+  end if;
+  select * into v_row from public.activity_scores where activity_id = p_activity and group_id = p_group;
+  if p_score is null then
+    if v_row.finished_at is not null then
+      update public.activity_scores set manual = false, remarks = nullif(btrim(p_remarks), '') where activity_id = p_activity and group_id = p_group;
+    else
+      delete from public.activity_scores where activity_id = p_activity and group_id = p_group;
+    end if;
+  elsif v_row.activity_id is null then
+    insert into public.activity_scores (activity_id, group_id, score, remarks, manual) values (p_activity, p_group, p_score, nullif(btrim(p_remarks), ''), true);
+  else
+    update public.activity_scores
+       set score = p_score, remarks = nullif(btrim(p_remarks), ''), updated_at = now(),
+           manual = v_row.manual or p_score is distinct from v_row.score
+     where activity_id = p_activity and group_id = p_group;
+  end if;
+  perform public.recompute_activity_ranks(p_activity);
+end $$;
+revoke execute on function public.set_activity_score(uuid, uuid, numeric, text) from public, anon;
+grant execute on function public.set_activity_score(uuid, uuid, numeric, text) to authenticated;
+
+-- Changing an activity's maximum or ranking rule re-scores its finished groups.
+create or replace function public.activities_rescore() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.recompute_activity_ranks(new.id);
+  return null;
+end $$;
+revoke execute on function public.activities_rescore() from public, anon, authenticated;
+drop trigger if exists activities_rescore on public.activities;
+create trigger activities_rescore after update of max_score, rank_step_pct, rank_floor_pct on public.activities
+  for each row execute function public.activities_rescore();

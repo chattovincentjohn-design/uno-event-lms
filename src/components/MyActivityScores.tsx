@@ -1,6 +1,7 @@
 import { useAsync } from '../hooks/useAsync';
 import { store } from '../lib/store';
 import type { Group } from '../types/db';
+import { ordinal } from '../lib/ranking';
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, ''));
 const pctColor = (p: number) => (p >= 90 ? 'text-emerald-300' : p >= 75 ? 'text-lime-300' : p >= 60 ? 'text-amber-300' : 'text-rose-300');
@@ -43,6 +44,7 @@ export default function MyActivityScores({ group }: { group: Group | null }) {
           <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="py-1.5 pr-2">Activity</th>
+              <th className="px-2 py-1.5">Finished</th>
               <th className="px-2 py-1.5 text-right">Score</th>
               <th className="px-2 py-1.5 text-right">%</th>
               <th className="py-1.5 pl-3">Remarks</th>
@@ -54,6 +56,9 @@ export default function MyActivityScores({ group }: { group: Group | null }) {
               return (
                 <tr key={a.id} className="border-t border-slate-800">
                   <td className="py-2 pr-2 text-slate-200">{a.title}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-slate-300">
+                    {s?.rank ? `${s.rank === 1 ? '🥇 ' : s.rank === 2 ? '🥈 ' : s.rank === 3 ? '🥉 ' : ''}${ordinal(s.rank)} in section` : <span className="text-slate-600">—</span>}
+                  </td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-slate-300">
                     {s ? `${fmt(s.score)} / ${fmt(a.max_score)}` : <span className="text-slate-500">not graded yet</span>}
                   </td>

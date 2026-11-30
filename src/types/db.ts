@@ -239,6 +239,10 @@ export interface Activity {
   id: string;
   title: string;
   max_score: number;
+  /** Finish-order scoring: each rank after 1st loses this % of max_score… */
+  rank_step_pct: number;
+  /** …but never drops below this % of max_score. */
+  rank_floor_pct: number;
   created_at: string;
 }
 
@@ -248,6 +252,12 @@ export interface ActivityScore {
   group_id: string;
   score: number;
   remarks: string | null;
+  /** When the instructor clicked "Done" for this group (null = not finished yet). */
+  finished_at: string | null;
+  /** Finish order within the group's section (1 = first). */
+  rank: number | null;
+  /** true = score typed by hand (kept as is); false = score comes from the rank. */
+  manual: boolean;
   updated_at: string;
 }
 

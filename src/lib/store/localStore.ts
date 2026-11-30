@@ -1,3 +1,4 @@
+import { recomputeRanks } from '../ranking';
 import type { Activity, ActivityScore, EventLog, Group, Lesson, MemberScore, Module, NewEventLog, NewSubmission, Profile, RosterEntry, Submission } from '../../types/db';
 import { findMatches, sampleEmail, type ParsedGroup } from '../roster';
 import { SEED } from '../../data/sketches';
@@ -94,7 +95,7 @@ export class LocalStore implements DataStore {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], activities: parsed.activities ?? [], activity_scores: parsed.activity_scores ?? [], roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
+        if (parsed.lessons?.length && Array.isArray(parsed.groups)) return { ...parsed, member_scores: parsed.member_scores ?? [], activities: (parsed.activities ?? []).map((a) => ({ ...a, rank_step_pct: a.rank_step_pct ?? 2, rank_floor_pct: a.rank_floor_pct ?? 75 })), activity_scores: (parsed.activity_scores ?? []).map((x) => ({ ...x, finished_at: x.finished_at ?? null, rank: x.rank ?? null, manual: x.manual ?? true })), roster: (parsed.roster ?? []).map((r, i) => ({ ...r, email: r.email ?? null, position: r.position ?? i, is_representative: r.is_representative ?? false })) };
       }
     } catch {
       /* corrupted or unavailable storage -> reseed */
@@ -356,13 +357,21 @@ export class LocalStore implements DataStore {
   async listActivities() {
     return [...this.db.activities].sort((a, b) => a.created_at.localeCompare(b.created_at));
   }
-  async upsertActivity(a: { id?: string; title: string; max_score: number }) {
+  async upsertActivity(a: { id?: string; title: string; max_score: number; rank_step_pct?: number; rank_floor_pct?: number }) {
     this.requireInstructor();
     if (!a.title.trim()) throw new Error('Activity title is required.');
     if (!(a.max_score > 0)) throw new Error('Maximum score must be more than 0.');
     const prev = this.db.activities.find((x) => x.id === a.id);
-    const next: Activity = { id: a.id || uid(), title: a.title.trim(), max_score: a.max_score, created_at: prev?.created_at ?? new Date().toISOString() };
+    const next: Activity = {
+      id: a.id || uid(),
+      title: a.title.trim(),
+      max_score: a.max_score,
+      rank_step_pct: a.rank_step_pct ?? prev?.rank_step_pct ?? 2,
+      rank_floor_pct: a.rank_floor_pct ?? prev?.rank_floor_pct ?? 75,
+      created_at: prev?.created_at ?? new Date().toISOString(),
+    };
     this.db.activities = [...this.db.activities.filter((x) => x.id !== next.id), next];
+    this.rerank(next.id);
     this.persist();
     this.broadcast({ type: 'submissions' });
     return next;
@@ -378,10 +387,46 @@ export class LocalStore implements DataStore {
     const me = this.me();
     return this.db.activity_scores.filter((x) => me?.role === 'instructor' || x.group_id === me?.group_id);
   }
+  private rerank(activityId: string) {
+    const act = this.db.activities.find((a) => a.id === activityId);
+    if (!act) return;
+    const sec = new Map(this.db.groups.map((g) => [g.id, g.section ?? '']));
+    this.db.activity_scores = recomputeRanks(this.db.activity_scores, act, (gid) => sec.get(gid) ?? '');
+  }
   async setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null) {
     this.requireInstructor();
-    this.db.activity_scores = this.db.activity_scores.filter((x) => !(x.activity_id === activityId && x.group_id === groupId));
-    if (score !== null) this.db.activity_scores.push({ activity_id: activityId, group_id: groupId, score, remarks: remarks || null, updated_at: new Date().toISOString() });
+    const act = this.db.activities.find((a) => a.id === activityId);
+    if (score !== null && act && (score < 0 || score > act.max_score)) throw new Error('Score must be between 0 and the activity maximum.');
+    const prev = this.db.activity_scores.find((x) => x.activity_id === activityId && x.group_id === groupId);
+    const rest = this.db.activity_scores.filter((x) => x !== prev);
+    const now = new Date().toISOString();
+    if (score === null) {
+      this.db.activity_scores = prev?.finished_at ? [...rest, { ...prev, manual: false, remarks: remarks || null }] : rest;
+    } else {
+      const manual = prev ? prev.manual || prev.score !== score : true;
+      this.db.activity_scores = [
+        ...rest,
+        { activity_id: activityId, group_id: groupId, score, remarks: remarks || null, finished_at: prev?.finished_at ?? null, rank: prev?.rank ?? null, manual, updated_at: now },
+      ];
+    }
+    this.rerank(activityId);
+    this.persist();
+    this.broadcast({ type: 'submissions' });
+  }
+  async markActivityDone(activityId: string, groupId: string, done: boolean) {
+    this.requireInstructor();
+    const prev = this.db.activity_scores.find((x) => x.activity_id === activityId && x.group_id === groupId);
+    const rest = this.db.activity_scores.filter((x) => x !== prev);
+    const now = new Date().toISOString();
+    if (done) {
+      this.db.activity_scores = [
+        ...rest,
+        { activity_id: activityId, group_id: groupId, score: prev?.score ?? 0, remarks: prev?.remarks ?? null, finished_at: prev?.finished_at ?? now, rank: null, manual: false, updated_at: now },
+      ];
+    } else {
+      this.db.activity_scores = prev?.manual ? [...rest, { ...prev, finished_at: null, rank: null }] : rest;
+    }
+    this.rerank(activityId);
     this.persist();
     this.broadcast({ type: 'submissions' });
   }

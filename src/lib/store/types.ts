@@ -68,12 +68,14 @@ export interface DataStore {
   // ---- class activities (simple group grading) ----
   listActivities(): Promise<Activity[]>;
   /** Instructor only. Creates (no id) or updates an activity. */
-  upsertActivity(a: { id?: string; title: string; max_score: number }): Promise<Activity>;
+  upsertActivity(a: { id?: string; title: string; max_score: number; rank_step_pct?: number; rank_floor_pct?: number }): Promise<Activity>;
   deleteActivity(id: string): Promise<void>;
   /** Instructors see every group's scores; students only their own group's. */
   listActivityScores(): Promise<ActivityScore[]>;
-  /** Instructor only. score = null clears the group's score. */
+  /** Instructor only. A typed score is kept as typed; null clears it (a finished group goes back to its rank score). */
   setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null): Promise<void>;
+  /** Instructor only: record that a group finished now (ranked by time within its section), or undo it. */
+  markActivityDone(activityId: string, groupId: string, done: boolean): Promise<void>;
   // ---- telemetry ----
   insertEventLogs(rows: NewEventLog[]): Promise<void>;
   listRecentEventLogs(limit: number): Promise<EventLog[]>;

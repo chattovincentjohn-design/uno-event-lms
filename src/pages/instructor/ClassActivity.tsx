@@ -4,6 +4,7 @@ import { store } from '../../lib/store';
 import { displayName } from '../../lib/roster';
 import { downloadText, toCsv } from '../../lib/csv';
 import { Empty } from '../../components/ui';
+import { ordinal, rankScore } from '../../lib/ranking';
 import type { ActivityScore, Group } from '../../types/db';
 
 interface Member {
@@ -43,6 +44,8 @@ export default function ClassActivity() {
   const [draft, setDraft] = useState<Record<string, { score: string; remarks: string }>>({});
   const [saved, setSaved] = useState<Record<string, 'ok' | 'saving' | string>>({});
   const [err, setErr] = useState<string | null>(null);
+  const [rule, setRule] = useState<{ step: string; floor: string } | null>(null);
+  const [busyDone, setBusyDone] = useState<string | null>(null);
 
   const sections = useMemo(() => [...new Set((data?.groups ?? []).map((g) => g.section ?? ''))].filter(Boolean).sort(), [data]);
   useEffect(() => {
@@ -140,14 +143,61 @@ export default function ClassActivity() {
     reload();
   };
 
+  const markDone = async (gid: string, done: boolean) => {
+    if (!activity) return;
+    const g = data.groups.find((x) => x.id === gid);
+    if (!done && !window.confirm(`Undo ${g?.name}'s finish? Groups that finished after it move up one rank.`)) return;
+    setBusyDone(gid);
+    setErr(null);
+    try {
+      await store.markActivityDone(activity.id, gid, done);
+      setDraft(({ [keyOf(gid)]: _drop, ...rest }) => rest);
+      setSaved((x) => ({ ...x, [keyOf(gid)]: '' }));
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusyDone(null);
+    }
+  };
+
+  const applyRankScore = async (gid: string) => {
+    if (!activity) return;
+    const cur = scoreOf(activity.id, gid);
+    await store.setActivityScore(activity.id, gid, null, cur?.remarks ?? null);
+    setDraft(({ [keyOf(gid)]: _drop, ...rest }) => rest);
+    reload();
+  };
+
+  const ruleValue = activity ? (rule ?? { step: fmt(activity.rank_step_pct), floor: fmt(activity.rank_floor_pct) }) : null;
+  const saveRule = async () => {
+    if (!activity || !rule) return;
+    const step = Number(rule.step);
+    const floor = Number(rule.floor);
+    if (!(step >= 0 && step <= 100) || !(floor >= 0 && floor <= 100)) {
+      setErr('Step and minimum must be between 0 and 100 (%).');
+      return;
+    }
+    setErr(null);
+    try {
+      await store.upsertActivity({ id: activity.id, title: activity.title, max_score: activity.max_score, rank_step_pct: step, rank_floor_pct: floor });
+      // Keep the typed values (a second box may have been edited while this one saved); they are cleared when another activity is picked.
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+
   // ---- student grade sheet (every member gets the group's score) ----
   const sheet = groups.flatMap((g) =>
     membersOf(g.id).map((m) => {
       const cells = data.activities.map((a) => scoreOf(a.id, g.id)?.score ?? null);
+      const ranks = data.activities.map((a) => scoreOf(a.id, g.id)?.rank ?? null);
       const graded = data.activities.filter((_, i) => cells[i] !== null);
       const total = cells.reduce<number>((t, c) => t + (c ?? 0), 0);
       const max = graded.reduce((t, a) => t + a.max_score, 0);
-      return { group: g, member: m, cells, total, max };
+      return { group: g, member: m, cells, ranks, total, max };
     }),
   );
 
@@ -167,6 +217,12 @@ export default function ClassActivity() {
   };
 
   const graded = activity ? groups.filter((g) => scoreOf(activity.id, g.id)).length : 0;
+  const finishedHere = activity
+    ? groups
+        .map((g) => scoreOf(activity.id, g.id))
+        .filter((s): s is ActivityScore => !!s?.finished_at && s.rank !== null)
+        .sort((a, b) => a.finished_at!.localeCompare(b.finished_at!))
+    : [];
 
   return (
     <div className="space-y-4">
@@ -185,14 +241,15 @@ export default function ClassActivity() {
         </div>
       </div>
       <p className="text-sm text-slate-400">
-        Type one score per group. <b className="text-slate-200">Every member of the group automatically gets the same score.</b> Scores save when you press Enter or leave the box.
+        Click <b className="text-slate-200">Done</b> when a group shows you a working output. Groups are ranked by who finished first (separately per section) and the score follows the rank.{' '}
+        <b className="text-slate-200">Every member of the group gets the group's score.</b> You can still type a score by hand; it is kept as typed.
       </p>
 
       {/* activity picker */}
       <div className="card flex flex-wrap items-end gap-3 p-4">
         <div className="min-w-56 flex-1">
           <label className="label" htmlFor="act">Activity</label>
-          <select id="act" className="input" value={aid} onChange={(e) => setActivityId(e.target.value)} disabled={!data.activities.length}>
+          <select id="act" className="input" value={aid} onChange={(e) => (setActivityId(e.target.value), setRule(null))} disabled={!data.activities.length}>
             {!data.activities.length && <option value="">No activities yet: add one →</option>}
             {data.activities.map((a) => (
               <option key={a.id} value={a.id}>
@@ -233,14 +290,63 @@ export default function ClassActivity() {
           <Empty>No groups in this section.</Empty>
         ) : (
           <div className="card overflow-x-auto">
-            <div className="border-b border-slate-800 px-4 py-2 text-sm text-slate-400">
-              <b className="text-slate-200">{activity.title}</b> · out of {fmt(activity.max_score)} · {graded} of {groups.length} groups scored
+            <div className="space-y-2 border-b border-slate-800 px-4 py-3 text-sm text-slate-400">
+              <div>
+                <b className="text-slate-200">{activity.title}</b> · out of {fmt(activity.max_score)} · {finishedHere.length} of {groups.length} groups finished · {graded} scored
+              </div>
+              {ruleValue && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Scoring by rank: 1st = {fmt(activity.max_score)}, then</span>
+                  <input
+                    className="input w-16 py-1"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="any"
+                    aria-label="Step per rank (%)"
+                    value={ruleValue.step}
+                    onChange={(e) => setRule({ ...ruleValue, step: e.target.value })}
+                    onBlur={saveRule}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+                  />
+                  <span>% less per rank, never below</span>
+                  <input
+                    className="input w-16 py-1"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="any"
+                    aria-label="Minimum (%)"
+                    value={ruleValue.floor}
+                    onChange={(e) => setRule({ ...ruleValue, floor: e.target.value })}
+                    onBlur={saveRule}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+                  />
+                  <span>%.</span>
+                  <span className="text-xs text-slate-500">
+                    ({[1, 2, 3, 4].map((r) => `${ordinal(r)} ${fmt(rankScore(activity.max_score, r, Number(ruleValue.step) || 0, Number(ruleValue.floor) || 0))}`).join(' · ')} … lowest{' '}
+                    {fmt((activity.max_score * (Number(ruleValue.floor) || 0)) / 100)})
+                  </span>
+                </div>
+              )}
+              {finishedHere.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  <span>Finish order:</span>
+                  {finishedHere.map((s) => (
+                    <span key={s.group_id} className="chip bg-slate-800 text-slate-200">
+                      {ordinal(s.rank!)} {data.groups.find((g) => g.id === s.group_id)?.name}
+                      {section === 'ALL' && <span className="text-slate-500"> ({data.groups.find((g) => g.id === s.group_id)?.section})</span>}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             <table className="w-full text-sm">
               <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-2">Group</th>
                   <th className="px-2 py-2">Members (each gets the group score)</th>
+                  <th className="px-2 py-2">Finished</th>
                   <th className="px-2 py-2">Score</th>
                   <th className="px-2 py-2">Remarks</th>
                   <th className="px-4 py-2 text-right">Grade</th>
@@ -253,6 +359,7 @@ export default function ClassActivity() {
                   const n = v.score.trim() === '' ? null : Number(v.score);
                   const ok = n !== null && Number.isFinite(n) && n >= 0 && n <= activity.max_score;
                   const members = membersOf(g.id);
+                  const cur = scoreOf(activity.id, g.id);
                   const set = (patch: Partial<{ score: string; remarks: string }>) => {
                     setDraft((x) => ({ ...x, [keyOf(g.id)]: { ...v, ...patch } }));
                     setSaved((x) => ({ ...x, [keyOf(g.id)]: '' }));
@@ -275,6 +382,24 @@ export default function ClassActivity() {
                           <span className="text-slate-500">no members</span>
                         )}
                       </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {cur?.finished_at && cur.rank !== null ? (
+                          <div className="flex items-center gap-2">
+                            <span className={`chip ${cur.rank <= 3 ? 'bg-amber-500/20 text-amber-200' : 'bg-slate-800 text-slate-200'}`}>
+                              {cur.rank === 1 ? '🥇 ' : cur.rank === 2 ? '🥈 ' : cur.rank === 3 ? '🥉 ' : ''}
+                              {ordinal(cur.rank)}
+                            </span>
+                            <span className="text-xs text-slate-500">{timeOf(cur.finished_at)}</span>
+                            <button className="text-xs text-slate-500 underline hover:text-slate-200" disabled={busyDone === g.id} onClick={() => markDone(g.id, false)}>
+                              undo
+                            </button>
+                          </div>
+                        ) : (
+                          <button className="btn-primary px-3 py-1" disabled={busyDone === g.id} onClick={() => markDone(g.id, true)} aria-label={`${g.name} done`}>
+                            {busyDone === g.id ? '…' : '✓ Done'}
+                          </button>
+                        )}
+                      </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-1.5">
                           <input
@@ -292,6 +417,25 @@ export default function ClassActivity() {
                           />
                           <span className="text-slate-500">/ {fmt(activity.max_score)}</span>
                         </div>
+                        {cur && !draft[keyOf(g.id)] && (
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            {cur.manual ? (
+                              <>
+                                typed by hand
+                                {cur.finished_at && (
+                                  <>
+                                    {' · '}
+                                    <button className="underline hover:text-slate-200" onClick={() => applyRankScore(g.id)}>
+                                      use rank score
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            ) : (
+                              'from rank'
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-2 py-2">
                         <input
@@ -365,6 +509,7 @@ export default function ClassActivity() {
                       {r.cells.map((c, j) => (
                         <td key={data.activities[j].id} className="px-2 py-1.5 text-right tabular-nums text-slate-300">
                           {c === null ? <span className="text-slate-600">—</span> : fmt(c)}
+                          {c !== null && r.ranks[j] !== null && <span className="ml-1 text-[10px] text-slate-500">{ordinal(r.ranks[j]!)}</span>}
                         </td>
                       ))}
                       <td className="whitespace-nowrap px-4 py-1.5 text-right tabular-nums text-slate-300">

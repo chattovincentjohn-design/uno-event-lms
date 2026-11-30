@@ -240,14 +240,20 @@ export class SupabaseStore implements DataStore {
   }
   async listActivities() {
     const rows = await this.rows<Activity[]>(this.sb.from('activities').select('*').order('created_at'));
-    return rows.map((a) => ({ ...a, max_score: Number(a.max_score) }));
+    return rows.map((a) => ({ ...a, max_score: Number(a.max_score), rank_step_pct: Number(a.rank_step_pct), rank_floor_pct: Number(a.rank_floor_pct) }));
   }
-  async upsertActivity(a: { id?: string; title: string; max_score: number }) {
+  async upsertActivity(a: { id?: string; title: string; max_score: number; rank_step_pct?: number; rank_floor_pct?: number }) {
     if (!a.title.trim()) throw new Error('Activity title is required.');
     if (!(a.max_score > 0)) throw new Error('Maximum score must be more than 0.');
-    const row = { title: a.title.trim(), max_score: a.max_score, ...(a.id ? { id: a.id } : {}) };
+    const row = {
+      title: a.title.trim(),
+      max_score: a.max_score,
+      ...(a.rank_step_pct !== undefined ? { rank_step_pct: a.rank_step_pct } : {}),
+      ...(a.rank_floor_pct !== undefined ? { rank_floor_pct: a.rank_floor_pct } : {}),
+      ...(a.id ? { id: a.id } : {}),
+    };
     const saved = await this.rows<Activity>(this.sb.from('activities').upsert(row).select().single());
-    return { ...saved, max_score: Number(saved.max_score) };
+    return { ...saved, max_score: Number(saved.max_score), rank_step_pct: Number(saved.rank_step_pct), rank_floor_pct: Number(saved.rank_floor_pct) };
   }
   async deleteActivity(id: string) {
     await this.rows(this.sb.from('activities').delete().eq('id', id));
@@ -257,13 +263,12 @@ export class SupabaseStore implements DataStore {
     return rows.map((r) => ({ ...r, score: Number(r.score) }));
   }
   async setActivityScore(activityId: string, groupId: string, score: number | null, remarks: string | null) {
-    if (score === null) {
-      await this.rows(this.sb.from('activity_scores').delete().eq('activity_id', activityId).eq('group_id', groupId));
-      return;
-    }
-    await this.rows(
-      this.sb.from('activity_scores').upsert({ activity_id: activityId, group_id: groupId, score, remarks: remarks || null, updated_at: new Date().toISOString() }),
-    );
+    const { error } = await this.sb.rpc('set_activity_score', { p_activity: activityId, p_group: groupId, p_score: score, p_remarks: remarks ?? '' });
+    if (error) throw new Error(error.message);
+  }
+  async markActivityDone(activityId: string, groupId: string, done: boolean) {
+    const { error } = await this.sb.rpc('mark_activity_done', { p_activity: activityId, p_group: groupId, p_done: done });
+    if (error) throw new Error(error.message);
   }
 
   listMemberScores(submissionId?: string) {
